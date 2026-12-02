@@ -191,7 +191,7 @@ class ReportController extends Controller
         $rows[] = array_fill(0, $largeur, [null, 0]);
         $rows[] = array_map(fn ($h) => [$h, 2], array_merge([
             'Code article', 'Désignation', 'Unité', 'Stock initial', 'Entrées',
-            'Sorties', 'Stock physique', 'Stock réel', 'Écart',
+            'Sorties', 'Stock théorique', 'Stock réel', 'Écart',
         ], $finance ? ['Valeur stock estimée (FCFA)'] : []));
 
         foreach ($data['etat_stock'] as $l) {

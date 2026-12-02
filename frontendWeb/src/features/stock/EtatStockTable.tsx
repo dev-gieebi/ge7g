@@ -24,7 +24,7 @@ const RACCOURCIS: { label: string; periode: () => { from: string; to: string } }
 
 const HEADERS = [
   "Code article", "Désignation", "Unité", "Stock initial", "Entrées",
-  "Sorties", "Stock physique", "Stock réel", "Écart",
+  "Sorties", "Stock théorique", "Stock réel", "Écart",
 ] as const;
 
 /** Valeur du stock : Direction et Super admin uniquement. */
@@ -44,9 +44,9 @@ export function EcartValeur({ ecart }: { ecart: number | null }) {
  * État du stock par article, sur une période (optionnelle) :
  * - Stock initial : stock au début de la période (stock en base avant les mouvements) ;
  * - Entrées / Sorties : mouvements de la période ;
- * - Stock physique : stock initial + entrées − sorties ;
+ * - Stock théorique : stock initial + entrées − sorties ;
  * - Stock réel : quantité comptée au dernier inventaire validé (+ mouvements depuis) ;
- * - Écart : stock réel − stock physique.
+ * - Écart : stock réel − stock théorique.
  * Direction, Super admin et approvisionneur ; la valeur du stock n'est
  * affichée qu'à la Direction et au Super admin.
  */
@@ -124,7 +124,7 @@ export function EtatStockTable() {
         </div>
       </div>
 
-      {/* Période : stock initial au début, entrées/sorties de la période, stock physique et réel à la fin. */}
+      {/* Période : stock initial au début, entrées/sorties de la période, stock théorique et réel à la fin. */}
       <div className="mt-2 flex flex-wrap items-end gap-3 px-5">
         <Input label="Du" type="date" value={from} max={to || undefined} onChange={(e) => setFrom(e.target.value)} className="w-40" />
         <Input

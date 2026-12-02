@@ -158,7 +158,7 @@ export function ProductsPage() {
                   )}
                 </div>
               </div>
-              <Input label="Désignation" required value={editing.name ?? ""} onChange={(e) => setEditing({ ...editing, name: e.target.value })} error={errors.name} className="sm:col-span-2" />
+              <Input label="Désignation" required value={editing.name ?? ""} onChange={(e) => setEditing({ ...editing, name: e.target.value.toUpperCase() })} error={errors.name} className="sm:col-span-2" />
               <Select label="Catégorie" required value={String(editing.category_id ?? "")} onChange={(e) => setEditing({ ...editing, category_id: e.target.value ? Number(e.target.value) : undefined })} error={errors.category_id}>
                 <option value="">Choisir une catégorie</option>
                 {categories?.map((c: Category) => (

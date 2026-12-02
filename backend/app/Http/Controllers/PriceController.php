@@ -88,9 +88,9 @@ class PriceController extends Controller
         $validated = $request->validate([
             'product_id' => 'required|integer|exists:products,id',
             'zone_id' => 'nullable|integer|exists:zones,id',
-            'competitor_price' => 'sometimes|numeric|min:0',
+            'competitor_price' => 'sometimes|nullable|numeric|min:0',
             'amount' => 'sometimes|numeric|min:0',
-            'factory_price' => 'sometimes|numeric|min:0',
+            'factory_price' => 'sometimes|nullable|numeric|min:0',
             'for_pos' => 'sometimes|boolean',
         ]);
 
@@ -133,9 +133,9 @@ class PriceController extends Controller
         $validated = $request->validate([
             'product_id' => 'sometimes|integer|exists:products,id',
             'zone_id' => 'sometimes|integer|exists:zones,id|nullable',
-            'competitor_price' => 'sometimes|numeric|min:0',
+            'competitor_price' => 'sometimes|nullable|numeric|min:0',
             'amount' => 'sometimes|numeric|min:0',
-            'factory_price' => 'sometimes|numeric|min:0',
+            'factory_price' => 'sometimes|nullable|numeric|min:0',
             'for_pos' => 'sometimes|boolean',
         ]);
 
@@ -172,6 +172,7 @@ class PriceController extends Controller
     public function destroy(Request $request, Price $price): Response
     {
         $this->authorizeUser($request);
+        abort_unless($request->user()->role === 'SUPERADMIN', 403, 'Suppression réservée au Super admin.');
 
         $price->delete();
 

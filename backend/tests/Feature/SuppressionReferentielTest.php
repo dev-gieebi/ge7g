@@ -85,6 +85,20 @@ class SuppressionReferentielTest extends TestCase
         $this->assertModelExists($produit);
     }
 
+    public function test_seul_le_super_admin_peut_supprimer_un_bareme_de_prix(): void
+    {
+        $directeur = User::factory()->create(['role' => 'DG_ADMIN']);
+        $superAdmin = User::factory()->create(['role' => 'SUPERADMIN']);
+        $produit = $this->produit(Category::create(['name' => 'Fer', 'slug' => 'fer']), Unit::create(['name' => 'Pièce', 'symbol' => 'pc']));
+        $prix = Price::create(['product_id' => $produit->id, 'amount' => 1000]);
+
+        $this->actingAs($directeur, 'api')->deleteJson("/api/prices/{$prix->id}")->assertForbidden();
+        $this->assertNotSoftDeleted($prix);
+
+        $this->actingAs($superAdmin, 'api')->deleteJson("/api/prices/{$prix->id}")->assertNoContent();
+        $this->assertSoftDeleted($prix);
+    }
+
     public function test_produit_sans_historique_est_supprime_avec_ses_prix(): void
     {
         $superAdmin = User::factory()->create(['role' => 'SUPERADMIN']);

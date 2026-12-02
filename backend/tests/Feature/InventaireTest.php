@@ -75,14 +75,63 @@ class InventaireTest extends TestCase
         $this->assertEquals(50, $ligne['stock_theorique']);
         $this->assertEquals(45, $ligne['stock_reel']);
         $this->assertEquals(-5, $ligne['ecart']);
-        $this->assertEquals(2, $this->ligneEtat($cdg, $surplus)['ecart']);
 
-        // Le stock théorique n'est pas modifié par l'inventaire.
+        // Manque : le stock théorique n'est pas diminué.
         $this->assertEquals(50, (float) $manquant->refresh()->stock_quantity);
+
+        // Surplus : ajouté au stock, l'écart est résorbé.
+        $ligneSurplus = $this->ligneEtat($cdg, $surplus);
+        $this->assertEquals(12, (float) $surplus->refresh()->stock_quantity);
+        $this->assertEquals(12, $ligneSurplus['stock_theorique']);
+        $this->assertEquals(12, $ligneSurplus['stock_reel']);
+        $this->assertEquals(0, $ligneSurplus['ecart']);
+        $this->assertEquals(2, $ligneSurplus['entrees']);
 
         // Validé : plus modifiable ni supprimable.
         $this->actingAs($cdg, 'api')->putJson("/api/inventaires/{$id}", ['lignes' => []])->assertStatus(422);
         $this->actingAs($cdg, 'api')->deleteJson("/api/inventaires/{$id}")->assertStatus(422);
+    }
+
+    public function test_surplus_inventaire_ajoute_au_stock_et_vendable(): void
+    {
+        $dg = User::factory()->create(['role' => 'DG_ADMIN']);
+        $produit = $this->produit(0);
+
+        $id = $this->actingAs($dg, 'api')->postJson('/api/inventaires', [
+            'lignes' => [['product_id' => $produit->id, 'stock_compte' => 25]],
+        ])->json('data.id');
+        $this->actingAs($dg, 'api')->postJson("/api/inventaires/{$id}/valider")
+            ->assertOk()
+            ->assertJsonPath('data.lignes.0.stock_theorique', 0)
+            ->assertJsonPath('data.lignes.0.ecart', 25);
+
+        $produit->refresh();
+        $this->assertEquals(25, (float) $produit->stock_quantity);
+        $this->assertEquals(25, (float) $produit->available_quantity);
+        $this->assertDatabaseHas('stock_movements', [
+            'product_id' => $produit->id,
+            'type' => 'AJUSTEMENT',
+            'quantity' => 25,
+            'reference_type' => 'Inventaire',
+            'reference_id' => $id,
+        ]);
+    }
+
+    public function test_manque_inventaire_ne_diminue_pas_le_stock(): void
+    {
+        $dg = User::factory()->create(['role' => 'DG_ADMIN']);
+        $produit = $this->produit(19);
+
+        $id = $this->actingAs($dg, 'api')->postJson('/api/inventaires', [
+            'lignes' => [['product_id' => $produit->id, 'stock_compte' => 17]],
+        ])->json('data.id');
+        $this->actingAs($dg, 'api')->postJson("/api/inventaires/{$id}/valider")
+            ->assertOk()
+            ->assertJsonPath('data.lignes.0.ecart', -2);
+
+        $this->assertEquals(19, (float) $produit->refresh()->stock_quantity);
+        $this->assertDatabaseMissing('stock_movements', ['product_id' => $produit->id]);
+        $this->assertEquals(-2, $this->ligneEtat($dg, $produit)['ecart']);
     }
 
     public function test_les_mouvements_apres_comptage_suivent_le_stock_reel(): void

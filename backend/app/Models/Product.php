@@ -35,7 +35,18 @@ class Product extends Model
         ];
     }
 
-    
+    /**
+     * Les noms de produits sont toujours en majuscules (stockage et affichage),
+     * pour un rendu homogène sur tous les écrans, documents et exports.
+     */
+    protected function name(): Attribute
+    {
+        return Attribute::make(
+            get: fn (?string $value) => $value === null ? null : mb_strtoupper($value),
+            set: fn (?string $value) => $value === null ? null : mb_strtoupper(trim($value)),
+        );
+    }
+
     protected function availableQuantity(): Attribute
     {
         return Attribute::make(

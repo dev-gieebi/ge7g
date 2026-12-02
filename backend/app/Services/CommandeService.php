@@ -125,7 +125,7 @@ class CommandeService
         $precision = isset($ligne['precision']) ? trim((string) $ligne['precision']) : null;
 
         if (empty($ligne['produit_id'])) {
-            $designation = trim((string) ($ligne['designation'] ?? ''));
+            $designation = mb_strtoupper(trim((string) ($ligne['designation'] ?? '')));
             if (! $produitInconnuPermis || $designation === '') {
                 throw ValidationException::withMessages(['lignes' => 'Un produit de la commande est introuvable.']);
             }

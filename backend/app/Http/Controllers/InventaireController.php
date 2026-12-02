@@ -5,10 +5,12 @@ namespace App\Http\Controllers;
 use App\Models\Inventaire;
 use App\Models\InventaireLigne;
 use App\Models\Product;
+use App\Models\StockMovement;
 use App\Models\User;
 use App\Services\NumerotationService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -117,7 +119,8 @@ class InventaireController extends Controller
     /**
      * Validation : fige le stock théorique et l'écart de chaque ligne, et
      * enregistre le comptage sur l'article (stock réel de l'état du stock).
-     * Le stock théorique n'est pas modifié.
+     * Écart positif (surplus compté) : ajouté au stock, donc vendable.
+     * Écart négatif (manque) : le stock n'est pas diminué, l'écart reste visible.
      */
     public function valider(Request $request, Inventaire $inventaire): JsonResponse
     {
@@ -137,9 +140,14 @@ class InventaireController extends Controller
                 $produit = $produits->get($ligne->product_id);
                 $theorique = round((float) $produit->stock_quantity, 4);
                 $compte = round((float) $ligne->stock_compte, 4);
+                $ecart = round($compte - $theorique, 4);
 
-                $ligne->update(['stock_theorique' => $theorique, 'ecart' => round($compte - $theorique, 4)]);
+                $ligne->update(['stock_theorique' => $theorique, 'ecart' => $ecart]);
                 $produit->update(['physical_stock' => $compte, 'physical_stock_at' => $maintenant]);
+
+                if ($ecart > 0) {
+                    $this->ajouterSurplus($produit, $ecart, $inventaire, $user, $maintenant);
+                }
             }
 
             $inventaire->update([
@@ -160,6 +168,32 @@ class InventaireController extends Controller
         $inventaire->delete();
 
         return response()->json(null, 204);
+    }
+
+    /**
+     * Surplus constaté à l'inventaire : ajouté au stock, tracé par un
+     * mouvement d'ajustement (compté dans les entrées de l'état du stock).
+     */
+    private function ajouterSurplus(Product $produit, float $surplus, Inventaire $inventaire, User $user, Carbon $date): void
+    {
+        $produit->update(['stock_quantity' => round((float) $produit->stock_quantity + $surplus, 4)]);
+
+        $mouvement = new StockMovement([
+            'product_id' => $produit->id,
+            'type' => 'AJUSTEMENT',
+            'quantity' => $surplus,
+            'balance_after' => $produit->stock_quantity,
+            'reference_type' => 'Inventaire',
+            'reference_id' => $inventaire->id,
+            'reference_number' => $inventaire->numero,
+            'note' => 'Surplus constaté à l\'inventaire',
+            'user_id' => $user->id,
+        ]);
+        // Même horodatage que la validation : le mouvement n'est pas recompté
+        // après le comptage dans le stock réel.
+        $mouvement->created_at = $date;
+        $mouvement->updated_at = $date;
+        $mouvement->save();
     }
 
     private function exigerBrouillon(Inventaire $inventaire): void

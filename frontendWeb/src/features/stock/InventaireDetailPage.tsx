@@ -150,7 +150,7 @@ export function InventaireDetailPage() {
       message: (
         <>
           <p>{nbComptes} article(s) compté(s), dont <strong>{nbEcarts}</strong> avec un écart.</p>
-          <p className="mt-2">Les écarts seront figés et affichés dans l'état du stock. L'inventaire ne pourra plus être modifié.</p>
+          <p className="mt-2">Les écarts positifs (surplus) seront ajoutés au stock et deviendront vendables. Les écarts négatifs (manques) ne diminuent pas le stock. L'inventaire ne pourra plus être modifié.</p>
         </>
       ),
       bouton: "Valider",
@@ -275,7 +275,7 @@ export function InventaireDetailPage() {
           <table className="w-full min-w-[760px] border-collapse text-xs">
             <thead>
               <tr className="bg-ge7-black/[0.06]">
-                {["Code article", "Désignation", "Unité", valide ? "Stock physique (au comptage)" : "Stock physique", "Stock réel (compté)", "Écart"].map((h) => (
+                {["Code article", "Désignation", "Unité", valide ? "Stock théorique (au comptage)" : "Stock théorique", "Stock réel (compté)", "Écart"].map((h) => (
                   <th key={h} className="whitespace-nowrap border border-ge7-black/40 px-2 py-1.5 text-center text-[11px] font-bold uppercase">{h}</th>
                 ))}
               </tr>

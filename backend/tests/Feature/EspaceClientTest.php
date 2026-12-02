@@ -201,9 +201,11 @@ class EspaceClientTest extends TestCase
         // Produit sans aucun barème : absent de la boutique publique, visible du client.
         $p = $this->produit(['name' => 'Câble 16 mm²']);
 
-        $res = $this->actingAs($compte, 'api')->getJson('/api/client/produits?search=Câble')->assertOk();
+        // SQLite (tests) n'ignore la casse que pour l'ASCII : recherche sans accent.
+        $res = $this->actingAs($compte, 'api')->getJson('/api/client/produits?search=16 mm')->assertOk();
 
         $res->assertJsonPath('data.0.id', $p->id)
+            ->assertJsonPath('data.0.designation', 'CÂBLE 16 MM²')
             ->assertJsonMissingPath('data.0.prix')
             ->assertJsonMissingPath('data.0.disponibilite');
 

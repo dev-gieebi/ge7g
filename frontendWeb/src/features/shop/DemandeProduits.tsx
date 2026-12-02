@@ -114,7 +114,7 @@ function AjoutProduitLibre({ onAjouter }: { onAjouter: (l: LigneLocale) => void 
         maxLength={150}
         className={`${champ} min-w-0 flex-1`}
         value={designation}
-        onChange={(e) => setDesignation(e.target.value)}
+        onChange={(e) => setDesignation(e.target.value.toUpperCase())}
         onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); ajouter(); } }}
         placeholder="Produit absent du catalogue : nom du produit"
         aria-label="Nom du produit"

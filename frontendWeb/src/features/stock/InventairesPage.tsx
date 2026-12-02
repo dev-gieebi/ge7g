@@ -37,7 +37,7 @@ export function InventairesPage() {
       <PageHeader
         title="Inventaires"
         breadcrumb="Approvisionnement"
-        subtitle="Comptez les articles en magasin : à la validation, les écarts avec le stock physique apparaissent dans l'état du stock."
+        subtitle="Comptez les articles en magasin : à la validation, les surplus sont ajoutés au stock, les manques restent visibles comme écarts dans l'état du stock."
         action={
           <Button onClick={() => navigate("/admin/inventaires/nouveau")}>
             <ClipboardPlus size={16} /> Nouvel inventaire

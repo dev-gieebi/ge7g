@@ -1,7 +1,9 @@
 import { useState, type FormEvent } from "react";
 import { ModuleTabs } from "@/components/ui";
 import { CATALOGUE_TABS } from "@/app/moduleTabs";
-import { Download, Plus } from "lucide-react";
+import { Download, Plus, Trash2 } from "lucide-react";
+import { useAuth } from "@/lib/auth";
+import { useConfirmer } from "@/lib/confirmation";
 import type { Price, Product, Zone } from "@/types";
 import { fieldErrors, useCrud, useListState, usePaginated } from "@/lib/hooks";
 import { useProductsRef, useZones } from "@/features/shared/refData";
@@ -20,10 +22,13 @@ export function PricesPage() {
   const { data: zones } = useZones();
   const [editing, setEditing] = useState<Form | null>(null);
   const [editingId, setEditingId] = useState<number | null>(null);
+  const { user } = useAuth();
+  const estSuperAdmin = user?.role === "SUPERADMIN";
+  const confirmer = useConfirmer();
 
   const openNew = () => {
     setEditingId(null);
-    setEditing({ product_id: products?.[0]?.id, zone_id: null, competitor_price: 0, amount: 0, factory_price: 0 });
+    setEditing({ product_id: products?.[0]?.id, zone_id: null, competitor_price: undefined, amount: 0, factory_price: undefined });
   };
   const openEdit = (price: Price) => {
     setEditingId(price.id);
@@ -42,10 +47,16 @@ export function PricesPage() {
   const submit = (e: FormEvent) => {
     e.preventDefault();
     if (!editing) return;
+    // Prix concurrent et PU usine HT sont facultatifs : vides => 0.
+    const body: Form = {
+      ...editing,
+      competitor_price: editing.competitor_price ?? 0,
+      factory_price: editing.factory_price ?? 0,
+    };
     if (editingId) {
-      crud.update.mutateAsync({ id: editingId, body: editing }).then(close).catch(() => {});
+      crud.update.mutateAsync({ id: editingId, body }).then(close).catch(() => {});
     } else {
-      crud.create.mutateAsync(editing).then(close).catch(() => {});
+      crud.create.mutateAsync(body).then(close).catch(() => {});
     }
   };
   const errors = fieldErrors(editingId ? crud.update.error : crud.create.error);
@@ -185,6 +196,19 @@ export function PricesPage() {
           ],
           pied: <span className="text-xs text-ge7-black/50">Prix G-E7G</span>,
           valeur: <span className="text-ge7-purple">{money(p.amount)}</span>,
+          // Suppression du barème : Super admin uniquement.
+          actions: estSuperAdmin ? (
+            <Button
+              size="sm"
+              variant="ghost"
+              title="Supprimer"
+              onClick={async () => {
+                if (await confirmer({ titre: "Supprimer le barème ?", message: <>Voulez-vous vraiment supprimer le barème de <b>« {p.product?.name} »</b> ({p.zone?.name ?? "Toutes les zones"}) ? Le prix de vente par défaut du produit s'appliquera.</>, bouton: "Supprimer" })) crud.remove.mutate(p.id);
+              }}
+            >
+              <Trash2 size={14} className="text-rose-600" />
+            </Button>
+          ) : undefined,
         })}
       />
 
@@ -211,9 +235,9 @@ export function PricesPage() {
                 <option value="">Toutes</option>
                 {zones?.map((z: Zone) => <option key={z.id} value={z.id}>{z.name}</option>)}
               </Select>
-              <Input label="Prix concurrent (FCFA)" type="number" min={0} required value={editing.competitor_price ?? 0} onChange={(e) => setEditing({ ...editing, competitor_price: Number(e.target.value) })} error={errors.competitor_price} />
+              <Input label="Prix concurrent (FCFA)" type="number" min={0} value={editing.competitor_price ?? ""} onChange={(e) => setEditing({ ...editing, competitor_price: e.target.value === "" ? undefined : Number(e.target.value) })} error={errors.competitor_price} />
               <Input label="Prix vente G-E7G (FCFA)" type="number" min={0} required value={editing.amount ?? 0} onChange={(e) => setEditing({ ...editing, amount: Number(e.target.value) })} error={errors.amount} />
-              <Input label="PU Usine HT (FCFA)" type="number" min={0} required value={editing.factory_price ?? 0} onChange={(e) => setEditing({ ...editing, factory_price: Number(e.target.value) })} error={errors.factory_price} />
+              <Input label="PU Usine HT (FCFA)" type="number" min={0} value={editing.factory_price ?? ""} onChange={(e) => setEditing({ ...editing, factory_price: e.target.value === "" ? undefined : Number(e.target.value) })} error={errors.factory_price} />
             </FormGrid>
           </form>
         </Modal>
