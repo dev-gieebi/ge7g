@@ -172,9 +172,9 @@ class QuoteController extends Controller
             'extras.*.amount' => 'required|numeric|min:0|max:999999999',
         ]);
 
-        // Frais annexes figés dès que la proforma est validée, envoyée ou annulée.
-        if ($quote->status !== 'BROUILLON') {
-            abort(422, 'Les frais annexes ne se modifient que sur une proforma en brouillon.');
+        // Frais annexes modifiables tant que la proforma n'est pas envoyée (brouillon ou validée).
+        if (! in_array($quote->status, ['BROUILLON', 'VALIDE'], true)) {
+            abort(422, 'Les frais annexes ne se modifient plus une fois la proforma envoyée ou annulée.');
         }
 
         $this->syncExtras($quote, $validated['extras']);

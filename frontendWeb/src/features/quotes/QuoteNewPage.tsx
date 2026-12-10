@@ -38,6 +38,7 @@ interface DonneesProforma {
   customerPhone: string;
   customerAddress: string;
   notes: string;
+  extras?: { label: string; amount: number }[];
 }
 
 /** `?brouillon=…` : reprend un brouillon (la page repart de zéro à chaque brouillon choisi). */
@@ -60,6 +61,9 @@ function QuoteNewContenu({ brouillonId }: { brouillonId: string | null }) {
   const [customerPhone, setCustomerPhone] = useState(repris?.customerPhone ?? "");
   const [customerAddress, setCustomerAddress] = useState(repris?.customerAddress ?? "");
   const [notes, setNotes] = useState(repris?.notes ?? "");
+  // Frais annexes (transport, manutention…) : ajoutés au total de la proforma.
+  const [extras, setExtras] = useState<{ label: string; amount: number }[]>(repris?.extras ?? []);
+  const fraisValides = extras.filter((x) => x.label.trim() !== "" && x.amount > 0);
 
   const { data: taxes } = useTaxes();
   const { data: zones } = useZones();
@@ -104,7 +108,8 @@ function QuoteNewContenu({ brouillonId }: { brouillonId: string | null }) {
   const netSubtotal = subtotal;
   const rate = selectedTaxes.reduce((s, t) => s + (t.type === "AUCUNE" ? 0 : (t.type === "TPS" ? -Number(t.rate) : Number(t.rate))), 0) / 100;
   const taxAmount = Math.round(netSubtotal * rate);
-  const total = netSubtotal + taxAmount;
+  const totalFrais = fraisValides.reduce((s, x) => s + x.amount, 0);
+  const total = netSubtotal + taxAmount + totalFrais;
 
   // Brouillon automatique tant que la proforma n'est pas enregistrée.
   const brouillon = useBrouillonAuto<DonneesProforma>("proforma", brouillonId, {
@@ -113,7 +118,7 @@ function QuoteNewContenu({ brouillonId }: { brouillonId: string | null }) {
     ville: zone?.name ?? null,
     lignes: cart.length,
     total,
-    donnees: { cart, zoneId, taxIds, customer, customerPhone, customerAddress, notes },
+    donnees: { cart, zoneId, taxIds, customer, customerPhone, customerAddress, notes, extras },
   });
 
   const add = (p: PosProduct) => {
@@ -144,7 +149,7 @@ function QuoteNewContenu({ brouillonId }: { brouillonId: string | null }) {
         discount_rate: null,
         valid_until: null,
         notes: notes || null,
-        extras: [],
+        extras: fraisValides.map((x) => ({ label: x.label.trim(), amount: x.amount })),
       })
       .then((q) => { brouillon.terminer(); navigate(`/admin/devis/${q.cle ?? q.id}`); })
       .catch(() => {});
@@ -266,12 +271,46 @@ function QuoteNewContenu({ brouillonId }: { brouillonId: string | null }) {
             </div>
             )}
             <Textarea placeholder="Notes / conditions (optionnel)" rows={2} value={notes} onChange={(e) => setNotes(e.target.value)} />
+            {/* Frais annexes : chaque ligne s'ajoute au total de la proforma. */}
+            <div className="space-y-1.5">
+              <label className="text-xs font-semibold text-ge7-black/70">Frais annexes</label>
+              {extras.map((x, i) => (
+                <div key={i} className="flex items-center gap-2">
+                  <input
+                    type="text"
+                    maxLength={80}
+                    placeholder="Libellé (ex. Transport)"
+                    value={x.label}
+                    onChange={(e) => setExtras((xs) => xs.map((it, j) => (j === i ? { ...it, label: e.target.value.toUpperCase() } : it)))}
+                    className="min-w-0 flex-1 rounded-lg border border-ge7-black/10 px-2 py-1.5 text-sm"
+                  />
+                  <input
+                    type="number"
+                    min={0}
+                    step="any"
+                    placeholder="Montant"
+                    value={x.amount || ""}
+                    onChange={(e) => setExtras((xs) => xs.map((it, j) => (j === i ? { ...it, amount: Number(e.target.value) } : it)))}
+                    className="w-28 rounded-lg border border-ge7-black/10 px-2 py-1.5 text-right text-sm"
+                  />
+                  <button onClick={() => setExtras((xs) => xs.filter((_, j) => j !== i))} className="shrink-0 text-ge7-black/35 hover:text-rose-600" title="Retirer le frais">
+                    <Trash2 size={15} />
+                  </button>
+                </div>
+              ))}
+              <Button size="sm" variant="secondary" onClick={() => setExtras((xs) => [...xs, { label: "", amount: 0 }])}>
+                <Plus size={14} /> Ajouter un frais
+              </Button>
+            </div>
             <div className="space-y-1 text-sm">
               <div className="flex justify-between text-ge7-black/60"><span>Total HT</span><span>{money(subtotal)}</span></div>
               {/* Sans taxe : rien n'est écrit. */}
               {selectedTaxes.length > 0 && (
                 <div className="flex justify-between text-ge7-black/60"><span>{`${selectedTaxes.map((t) => t.name).join(" + ")} ${(rate * 100).toFixed(2).replace(/\.?0+$/, "")} %`}</span><span>{money(taxAmount)}</span></div>
               )}
+              {fraisValides.map((x, i) => (
+                <div key={i} className="flex justify-between gap-4 text-ge7-black/60"><span className="truncate">{x.label}</span><span className="shrink-0">{money(x.amount)}</span></div>
+              ))}
               <div className="flex justify-between text-xl font-extrabold"><span>TOTAL</span><span className="text-ge7-bronze">{money(total)}</span></div>
             </div>
             <Button size="lg" className="w-full" disabled={!cart.length || !customer.trim() || zoneId === ""} loading={create.isPending} onClick={submit}>Enregistrer la proforma {money(total)}</Button>

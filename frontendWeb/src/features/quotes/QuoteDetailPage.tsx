@@ -132,8 +132,8 @@ export function QuoteDetailPage() {
           </ul>
         </Card>
       )}
-      {/* Frais annexes : modifiables seulement tant que la proforma est en brouillon. */}
-      {canEdit && q.status === "BROUILLON" && (
+      {/* Frais annexes : modifiables tant que la proforma n'est pas envoyée (brouillon ou validée). */}
+      {canEdit && (q.status === "BROUILLON" || q.status === "VALIDE") && (
         <Card className="no-print mx-auto mb-4 max-w-3xl" padded>
           <h3 className="text-sm font-extrabold text-ge7-black/80">Frais annexes</h3>
           <p className="mt-0.5 text-xs text-ge7-black/50">Manutention, coût de livraison… chaque ligne s'ajoute au TOTAL TTC du document.</p>

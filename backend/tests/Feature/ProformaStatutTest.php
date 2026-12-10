@@ -33,6 +33,12 @@ class ProformaStatutTest extends TestCase
             ->assertJsonValidationErrors('status');
 
         $this->actingAs($admin, 'api')->postJson("/api/quotes/{$q->id}/status", ['status' => 'VALIDE'])->assertOk()->assertJsonPath('data.status', 'VALIDE');
+
+        // Validée mais pas encore envoyée : frais annexes encore modifiables.
+        $this->actingAs($admin, 'api')->postJson("/api/quotes/{$q->id}/extras", [
+            'extras' => [['label' => 'TRANSPORT ET MANUTENTION', 'amount' => 40000]],
+        ])->assertOk()->assertJsonCount(1, 'data.extras');
+
         $this->actingAs($admin, 'api')->postJson("/api/quotes/{$q->id}/status", ['status' => 'ENVOYE'])->assertOk()->assertJsonPath('data.status', 'ENVOYE');
 
         // Envoyée : plus de retour en arrière, plus d'annulation, frais annexes figés.
