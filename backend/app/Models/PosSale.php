@@ -68,6 +68,12 @@ class PosSale extends Model
         return $this->hasMany(PosSaleItem::class);
     }
 
+    /** Envois (un par chauffeur) : bons de livraison et listes de colisage. */
+    public function envois(): HasMany
+    {
+        return $this->hasMany(PosSaleEnvoi::class)->orderBy('rang');
+    }
+
     /** Frais annexes (manutention, livraison…) imprimés sur le document. */
     public function extras(): MorphMany
     {

@@ -464,7 +464,19 @@ export interface PosSale {
   delivery_status?: "LIVREE" | "PARTIELLEMENT_LIVREE" | "A_LIVRER";
   invoice?: Invoice | null;
   items?: { id: number; product?: PosProduct; quantity: number; delivered_quantity: number; remaining_quantity: number; unit_price: number; total: number }[];
+  /** Envois (un par chauffeur) : chacun a son bon de livraison et sa liste de colisage. */
+  envois?: PosSaleEnvoi[];
   created_at: string;
+}
+
+export interface PosSaleEnvoi {
+  id: number;
+  /** N° d'ordre de l'envoi dans la vente (1, 2, 3…). */
+  rang: number;
+  chauffeur: string | null;
+  immatriculation: string | null;
+  vehicule: string | null;
+  lignes: { id: number; pos_sale_item_id: number; quantity: number }[];
 }
 
 export type QuoteStatus = "BROUILLON" | "ENVOYE" | "VALIDE" | "ANNULE";

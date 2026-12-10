@@ -1,7 +1,7 @@
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { useCallback, useEffect, useState } from "react";
 import { ArrowLeft, BadgeCheck, Package, Plus, Printer, Trash2, Truck, X } from "lucide-react";
-import type { PosSale } from "@/types";
+import type { PosSale, PosSaleEnvoi } from "@/types";
 import { useAction, useOne } from "@/lib/hooks";
 import { useAuth } from "@/lib/auth";
 import { useConfirmer } from "@/lib/confirmation";
@@ -56,14 +56,33 @@ export function PosSaleDetailPage() {
   );
 
   // Bon de livraison / liste de colisage : le document s'affiche le temps de
-  // l'impression, puis la facture revient (sans quitter la page).
+  // l'impression, puis la facture revient (sans quitter la page). Avec un
+  // envoi : seulement les articles de ce chauffeur.
   const [annexe, setAnnexe] = useState<"BL" | "LC" | null>(null);
+  const [envoiImprime, setEnvoiImprime] = useState<PosSaleEnvoi | null>(null);
+  const imprimerEnvoi = (envoi: PosSaleEnvoi, type: "BL" | "LC") => {
+    setEnvoiImprime(envoi);
+    setAnnexe(type);
+  };
+  // Envoi en cours de saisie (nouveau ou modifié) : quantités par ligne de vente.
+  const [envoiEdit, setEnvoiEdit] = useState<{ id?: number; transport: Transport; quantites: Record<number, string> } | null>(null);
+  const enregistrerEnvoi = useAction<{ id?: number; body: unknown }, PosSale>(
+    (v) => (v.id ? `/pos/sales/${id}/envois/${v.id}` : `/pos/sales/${id}/envois`),
+    { keys: ["pos-sale"], success: "Envoi enregistré", body: (v) => v.body },
+  );
+  const supprimerEnvoi = useAction<number, void>(
+    (envoiId) => `/pos/sales/${id}/envois/${envoiId}`,
+    { method: "delete", keys: ["pos-sale"], success: "Envoi supprimé" },
+  );
   // Liste de colisage : chauffeur et véhicule saisis avant l'impression.
   const [saisieTransport, setSaisieTransport] = useState(false);
   const [transport, setTransport] = useState<Transport>({ chauffeur: "", immatriculation: "", vehicule: "" });
   useEffect(() => {
     if (!annexe) return;
-    const onAfter = () => setAnnexe(null);
+    const onAfter = () => {
+      setAnnexe(null);
+      setEnvoiImprime(null);
+    };
     window.addEventListener("afterprint", onAfter);
     window.print();
     return () => window.removeEventListener("afterprint", onAfter);
@@ -99,6 +118,43 @@ export function PosSaleDetailPage() {
   if (!sale.data) return <ErrorState message="Vente introuvable" />;
   const s = sale.data;
   const solde = !!s.soldee_le;
+  const envois = s.envois ?? [];
+  // Quantité d'un article déjà confiée aux envois (sauf celui en cours de modification).
+  const reparti = (itemId: number, saufEnvoi?: number) =>
+    envois.filter((e) => e.id !== saufEnvoi).flatMap((e) => e.lignes).filter((l) => l.pos_sale_item_id === itemId).reduce((t, l) => t + Number(l.quantity), 0);
+  const resteARepartir = (itemId: number, saufEnvoi?: number) =>
+    Math.max(0, Number((s.items ?? []).find((it) => it.id === itemId)?.quantity ?? 0) - reparti(itemId, saufEnvoi));
+  const toutReparti = (s.items ?? []).every((it) => resteARepartir(it.id) <= 0);
+  const nouvelEnvoi = () =>
+    setEnvoiEdit({
+      transport: { chauffeur: "", immatriculation: "", vehicule: "" },
+      quantites: Object.fromEntries((s.items ?? []).map((it) => [it.id, resteARepartir(it.id) > 0 ? String(resteARepartir(it.id)) : ""])),
+    });
+  const modifierEnvoi = (e: PosSaleEnvoi) =>
+    setEnvoiEdit({
+      id: e.id,
+      transport: { chauffeur: e.chauffeur ?? "", immatriculation: e.immatriculation ?? "", vehicule: e.vehicule ?? "" },
+      quantites: Object.fromEntries(e.lignes.map((l) => [l.pos_sale_item_id, String(Number(l.quantity))])),
+    });
+  const validerEnvoi = () => {
+    if (!envoiEdit) return;
+    const lignes = Object.entries(envoiEdit.quantites)
+      .map(([itemId, q]) => ({ pos_sale_item_id: Number(itemId), quantity: Number(q.replace(",", ".")) }))
+      .filter((l) => l.quantity > 0);
+    enregistrerEnvoi
+      .mutateAsync({ id: envoiEdit.id, body: { ...envoiEdit.transport, lignes } })
+      .then(() => setEnvoiEdit(null))
+      .catch(() => {});
+  };
+  // Vente réduite aux articles d'un envoi, pour imprimer ses documents.
+  const venteEnvoi = (e: PosSaleEnvoi): PosSale => ({
+    ...s,
+    items: e.lignes.flatMap((l) => {
+      const it = (s.items ?? []).find((x) => x.id === l.pos_sale_item_id);
+      return it ? [{ ...it, quantity: Number(l.quantity) }] : [];
+    }),
+  });
+  const libelleEnvoi = (e: PosSaleEnvoi) => [e.chauffeur, e.immatriculation, e.vehicule].filter(Boolean).join(" · ") || "Chauffeur non renseigné";
 
   const doc = {
     kind: (mode === "ticket" ? "TICKET" : "FACTURE") as "TICKET" | "FACTURE",
@@ -240,6 +296,59 @@ export function PosSaleDetailPage() {
           </div>
         </Card>
       )}
+      {/* Envois : une vente peut partir avec plusieurs chauffeurs, chacun avec sa part des articles. */}
+      {canPrintAnnexes && !s.annulee && (s.items ?? []).length > 0 && (
+        <Card className="no-print mx-auto mb-6 max-w-2xl">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="flex items-center gap-2 font-extrabold"><Truck size={16} className="text-ge7-bronze" /> Envois par chauffeur</h3>
+              <p className="text-xs text-ge7-black/50">Chaque chauffeur a son bon de livraison et sa liste de colisage, avec seulement les articles qu'il transporte.</p>
+            </div>
+            <Button size="sm" variant="secondary" disabled={toutReparti} title={toutReparti ? "Tous les articles sont déjà répartis" : undefined} onClick={nouvelEnvoi}>
+              <Plus size={14} /> Nouvel envoi
+            </Button>
+          </div>
+          {envois.length === 0 ? (
+            <p className="mt-3 text-sm text-ge7-black/50">Aucun envoi. Les boutons « Bon de livraison » et « Liste de colisage » en haut impriment toute la vente.</p>
+          ) : (
+            <ul className="mt-3 space-y-2">
+              {envois.map((e) => (
+                <li key={e.id} className="rounded-2xl bg-ge7-cream px-3 py-2 text-sm">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-extrabold">Envoi {e.rang}</span>
+                    <span className="min-w-0 flex-1 truncate text-ge7-black/70">{libelleEnvoi(e)}</span>
+                    <Button size="sm" variant="green" onClick={() => imprimerEnvoi(e, "BL")}><Truck size={14} /> BL</Button>
+                    <Button size="sm" variant="blue" onClick={() => imprimerEnvoi(e, "LC")}><Package size={14} /> Colisage</Button>
+                    <Button size="sm" variant="ghost" onClick={() => modifierEnvoi(e)}>Modifier</Button>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      title="Supprimer l'envoi"
+                      loading={supprimerEnvoi.isPending && supprimerEnvoi.variables === e.id}
+                      onClick={async () => {
+                        if (await confirmer({ titre: "Supprimer l'envoi ?", message: <>Supprimer l'envoi {e.rang} ({libelleEnvoi(e)}) ? Ses articles redeviennent à répartir.</>, bouton: "Supprimer" })) supprimerEnvoi.mutate(e.id);
+                      }}
+                    >
+                      <Trash2 size={14} className="text-rose-600" />
+                    </Button>
+                  </div>
+                  <p className="mt-1 text-xs text-ge7-black/60">
+                    {e.lignes.map((l) => {
+                      const it = (s.items ?? []).find((x) => x.id === l.pos_sale_item_id);
+                      return `${qty(Number(l.quantity), it?.product?.unit?.symbol)} ${it?.product?.name ?? ""}`;
+                    }).join(" · ")}
+                  </p>
+                </li>
+              ))}
+            </ul>
+          )}
+          {envois.length > 0 && !toutReparti && (
+            <p className="mt-3 text-xs font-semibold text-amber-700">
+              Reste à répartir : {(s.items ?? []).filter((it) => resteARepartir(it.id) > 0).map((it) => `${qty(resteARepartir(it.id), it.product?.unit?.symbol)} ${it.product?.name ?? ""}`).join(" · ")}
+            </p>
+          )}
+        </Card>
+      )}
       {/* Facture soldée : la remise est figée. */}
       {!isCashier && canDiscount && !solde && !s.annulee && (
         <div className="no-print mx-auto mb-4 flex max-w-3xl items-center justify-end gap-2 text-sm">
@@ -312,13 +421,24 @@ export function PosSaleDetailPage() {
       {isCashier ? (
         <PrintableDocument compact doc={doc} />
       ) : annexe ? (
-        <Facture
-          sale={s}
-          docTitle={annexe === "BL" ? "BON DE LIVRAISON" : "LISTE DE COLISAGE"}
-          numero={numeroDocument(s.number).replace(/^[A-Z]+/, annexe === "BL" ? "BN" : "LC")}
-          quantitesSeules
-          transport={annexe === "LC" ? transport : undefined}
-        />
+        envoiImprime ? (
+          // Envoi d'un chauffeur : ses articles seulement, n° suffixé du rang (BN-…/2).
+          <Facture
+            sale={venteEnvoi(envoiImprime)}
+            docTitle={annexe === "BL" ? "BON DE LIVRAISON" : "LISTE DE COLISAGE"}
+            numero={`${numeroDocument(s.number).replace(/^[A-Z]+/, annexe === "BL" ? "BN" : "LC")}/${envoiImprime.rang}`}
+            quantitesSeules
+            transport={{ chauffeur: envoiImprime.chauffeur ?? "", immatriculation: envoiImprime.immatriculation ?? "", vehicule: envoiImprime.vehicule ?? "" }}
+          />
+        ) : (
+          <Facture
+            sale={s}
+            docTitle={annexe === "BL" ? "BON DE LIVRAISON" : "LISTE DE COLISAGE"}
+            numero={numeroDocument(s.number).replace(/^[A-Z]+/, annexe === "BL" ? "BN" : "LC")}
+            quantitesSeules
+            transport={annexe === "LC" ? transport : undefined}
+          />
+        )
       ) : (
         <Facture sale={s} docTitle="FACTURE" solde={solde} extras={extras} />
       )}
@@ -339,6 +459,56 @@ export function PosSaleDetailPage() {
             <Input label="Nom du chauffeur" value={transport.chauffeur} onChange={(e) => setTransport((t) => ({ ...t, chauffeur: e.target.value }))} autoFocus />
             <Input label="Immatriculation du véhicule" value={transport.immatriculation} onChange={(e) => setTransport((t) => ({ ...t, immatriculation: e.target.value.toUpperCase() }))} />
             <Input label="Type de véhicule" placeholder="Ex. Camion benne, Pick-up…" value={transport.vehicule} onChange={(e) => setTransport((t) => ({ ...t, vehicule: e.target.value }))} />
+          </div>
+        </Modal>
+      )}
+      {envoiEdit && (
+        <Modal
+          title={envoiEdit.id ? "Modifier l'envoi" : "Nouvel envoi"}
+          subtitle="Chauffeur, véhicule et articles qu'il transporte"
+          onClose={() => setEnvoiEdit(null)}
+          footer={
+            <>
+              <Button variant="secondary" onClick={() => setEnvoiEdit(null)}>Annuler</Button>
+              <Button loading={enregistrerEnvoi.isPending} onClick={validerEnvoi}>Enregistrer</Button>
+            </>
+          }
+        >
+          <div className="space-y-3">
+            <Input label="Nom du chauffeur" value={envoiEdit.transport.chauffeur} onChange={(e) => setEnvoiEdit({ ...envoiEdit, transport: { ...envoiEdit.transport, chauffeur: e.target.value } })} autoFocus />
+            <div className="grid gap-3 sm:grid-cols-2">
+              <Input label="Immatriculation du véhicule" value={envoiEdit.transport.immatriculation} onChange={(e) => setEnvoiEdit({ ...envoiEdit, transport: { ...envoiEdit.transport, immatriculation: e.target.value.toUpperCase() } })} />
+              <Input label="Type de véhicule" placeholder="Ex. Camion benne, Pick-up…" value={envoiEdit.transport.vehicule} onChange={(e) => setEnvoiEdit({ ...envoiEdit, transport: { ...envoiEdit.transport, vehicule: e.target.value } })} />
+            </div>
+            <div>
+              <p className="text-sm font-bold">Articles transportés</p>
+              <p className="text-xs text-ge7-black/50">Laissez vide ou 0 les articles que ce chauffeur ne prend pas.</p>
+              <ul className="mt-2 divide-y divide-ge7-black/5">
+                {(s.items ?? []).map((it) => {
+                  const max = resteARepartir(it.id, envoiEdit.id);
+                  const unit = it.product?.unit?.symbol;
+                  return (
+                    <li key={it.id} className="flex items-center gap-3 py-2 text-sm">
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate font-semibold">{it.product?.name}</span>
+                        <span className="text-xs text-ge7-black/50">vendu {qty(Number(it.quantity), unit)} · disponible pour cet envoi {qty(max, unit)}</span>
+                      </span>
+                      <input
+                        type="number"
+                        min={0}
+                        max={max}
+                        step="any"
+                        disabled={max <= 0 && !envoiEdit.quantites[it.id]}
+                        aria-label={`Quantité de ${it.product?.name ?? "l'article"}`}
+                        value={envoiEdit.quantites[it.id] ?? ""}
+                        onChange={(e) => setEnvoiEdit({ ...envoiEdit, quantites: { ...envoiEdit.quantites, [it.id]: e.target.value } })}
+                        className="w-24 rounded-lg border border-ge7-black/10 px-2 py-1 text-center text-sm disabled:bg-ge7-black/5"
+                      />
+                    </li>
+                  );
+                })}
+              </ul>
+            </div>
           </div>
         </Modal>
       )}

@@ -10,6 +10,7 @@ use App\Http\Controllers\EspaceClientController;
 use App\Http\Controllers\FactureController;
 use App\Http\Controllers\InventaireController;
 use App\Http\Controllers\PosController;
+use App\Http\Controllers\PosEnvoiController;
 use App\Http\Controllers\PriceController;
 use App\Http\Controllers\ProductController;
 use App\Http\Controllers\PurchaseController;
@@ -77,6 +78,10 @@ Route::middleware('auth:api')->group(function () {
     Route::post('pos/sales/{sale}/items', [PosController::class, 'addItems']);
     Route::delete('pos/sales/{sale}/items/{item}', [PosController::class, 'removeItem']);
     Route::post('pos/sales/{sale}/solde', [PosController::class, 'solder']);
+    // Envois (un par chauffeur) : bon de livraison et liste de colisage de chacun.
+    Route::post('pos/sales/{sale}/envois', [PosEnvoiController::class, 'store']);
+    Route::post('pos/sales/{sale}/envois/{envoi}', [PosEnvoiController::class, 'update']);
+    Route::delete('pos/sales/{sale}/envois/{envoi}', [PosEnvoiController::class, 'destroy']);
 
     Route::post('quotes/{quote}/status', [QuoteController::class, 'updateStatus']);
     Route::post('quotes/{quote}/items', [QuoteController::class, 'addItems']);

@@ -97,36 +97,36 @@ export function Devis({ quote }: { quote: Quote }) {
         </table>
 
         <div className="mt-3 flex justify-end">
-          <div className="w-64 space-y-0.5 text-[12px]">
-            <div className="flex justify-between">
+          <div className="w-max min-w-64 space-y-1 whitespace-nowrap text-[12px]">
+            <div className="flex justify-between gap-10">
               <span className="text-[#065baf]/70 font-bold">{discountAmount > 0 ? "Sous-total" : taxRows.length > 0 ? "TOTAL HT" : "Sous-total HT"}</span>
               <span className="font-bold">{money(q.subtotal)}</span>
             </div>
             {discountAmount > 0 && (
               <>
-                <div className="flex justify-between">
+                <div className="flex justify-between gap-10">
                   <span className="text-[#065baf]/70 font-bold">REMISE {fmtRate(discountRate)} %</span>
                   <span className="font-bold">-{money(discountAmount)}</span>
                 </div>
-                <div className="flex justify-between">
+                <div className="flex justify-between gap-10">
                   <span className="text-[#065baf]/70 font-bold">TOTAL HT</span>
                   <span className="font-bold">{money(netSubtotal)}</span>
                 </div>
               </>
             )}
             {taxRows.map((t, i) => (
-              <div key={i} className="flex justify-between">
+              <div key={i} className="flex justify-between gap-10">
                 <span className="text-[#065baf]/70 font-bold">{t.label}</span>
                 <span className="font-bold">{money(t.amount)}</span>
               </div>
             ))}
             {charges.map((x, i) => (
-              <div key={i} className="flex justify-between">
+              <div key={i} className="flex justify-between gap-10">
                 <span className="text-[#065baf]/70 font-bold">{x.label.toUpperCase()}</span>
                 <span className="font-bold">{money(x.amount)}</span>
               </div>
             ))}
-            <div className="flex justify-between border-t border-ge7-black/20 pt-1 font-extrabold">
+            <div className="flex justify-between gap-10 border-t border-ge7-black/20 pt-1 font-extrabold">
               <span>TOTAL TTC</span>
               <span className="font-bold">{money(grandTotal)}</span>
             </div>

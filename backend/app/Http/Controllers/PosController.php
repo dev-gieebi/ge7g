@@ -604,7 +604,7 @@ class PosController extends Controller
     {
         $this->authorizeUser($request, self::VIEW_ROLES);
 
-        $sale->load(['cashier', 'zone', 'items.product.unit', 'extras']);
+        $sale->load(['cashier', 'zone', 'items.product.unit', 'extras', 'envois.lignes']);
 
         return response()->json(['data' => $sale]);
     }
