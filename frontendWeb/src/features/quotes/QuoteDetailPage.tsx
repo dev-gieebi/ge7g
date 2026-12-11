@@ -7,7 +7,7 @@ import { useAuth } from "@/lib/auth";
 import { useConfirmer } from "@/lib/confirmation";
 import { money, qty } from "@/lib/format";
 import { hasRole } from "@/lib/rbac";
-import { Button, Card, ErrorState, Loading, PageHeader, StatusBadge } from "@/components/ui";
+import { Button, Card, ErrorState, Loading, NumberField, PageHeader, StatusBadge } from "@/components/ui";
 import { Devis } from "./Devis";
 import { numeroProforma } from "./numero";
 import { AjoutProduitsModal, type LigneAjout } from "@/features/shared/AjoutProduitsModal";
@@ -23,6 +23,12 @@ export function QuoteDetailPage() {
   const [extras, setExtras] = useState<{ label: string; amount: number }[]>([]);
   // Ajout de produits : seulement tant que la proforma n'est pas validée.
   const [ajout, setAjout] = useState(false);
+  // Remise saisie (null = valeur enregistrée sur la proforma).
+  const [discountRate, setDiscountRate] = useState<number | null>(null);
+  const applyDiscount = useAction<{ discount_rate: number }, Quote>(
+    () => `/quotes/${id}/discount`,
+    { keys: ["quote", "quotes"], success: "Remise appliquée", body: (v) => v },
+  );
 
   useEffect(() => {
     if (quote.data?.extras) {
@@ -131,6 +137,29 @@ export function QuoteDetailPage() {
             ))}
           </ul>
         </Card>
+      )}
+      {/* Remise : modifiable tant que la proforma n'est pas envoyée (brouillon ou validée). */}
+      {canEdit && (q.status === "BROUILLON" || q.status === "VALIDE") && (
+        <div className="no-print mx-auto mb-4 flex max-w-3xl items-center justify-end gap-2 text-sm">
+          <label className="font-semibold">Remise %</label>
+          <NumberField
+            min={0}
+            max={100}
+            step="any"
+            value={discountRate ?? Number(q.discount_rate ?? 0)}
+            onValue={setDiscountRate}
+            valide={(n) => n >= 0 && n <= 100}
+            className="w-24 rounded-lg border border-ge7-black/10 px-2 py-1.5 text-center"
+          />
+          <Button
+            size="sm"
+            variant="purple"
+            loading={applyDiscount.isPending}
+            onClick={() => applyDiscount.mutateAsync({ discount_rate: discountRate ?? Number(q.discount_rate ?? 0) }).then(() => setDiscountRate(null)).catch(() => {})}
+          >
+            Appliquer
+          </Button>
+        </div>
       )}
       {/* Frais annexes : modifiables tant que la proforma n'est pas envoyée (brouillon ou validée). */}
       {canEdit && (q.status === "BROUILLON" || q.status === "VALIDE") && (

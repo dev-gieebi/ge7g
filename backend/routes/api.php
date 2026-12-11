@@ -87,6 +87,7 @@ Route::middleware('auth:api')->group(function () {
     Route::post('quotes/{quote}/items', [QuoteController::class, 'addItems']);
     Route::delete('quotes/{quote}/items/{item}', [QuoteController::class, 'removeItem']);
     Route::post('quotes/{quote}/extras', [QuoteController::class, 'saveExtras']);
+    Route::post('quotes/{quote}/discount', [QuoteController::class, 'applyDiscount']);
     Route::apiResource('quotes', QuoteController::class);
 
     Route::get('reports/sales/export', [ReportController::class, 'exportSales']);

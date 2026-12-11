@@ -292,6 +292,30 @@ class QuoteController extends Controller
         return response()->json(['data' => $quote]);
     }
 
+    /**
+     * Remise (%) sur la proforma : modifiable tant qu'elle n'est pas envoyée
+     * (brouillon ou validée). Les taxes sont recalculées sur le HT net.
+     */
+    public function applyDiscount(Request $request, Quote $quote): JsonResponse
+    {
+        $this->authorizeUser($request, self::MANAGE_ROLES);
+
+        $validated = $request->validate([
+            'discount_rate' => 'required|numeric|min:0|max:100',
+        ]);
+
+        if (! in_array($quote->status, ['BROUILLON', 'VALIDE'], true)) {
+            abort(422, 'La remise ne se modifie plus une fois la proforma envoyée ou annulée.');
+        }
+
+        $quote->discount_rate = (float) $validated['discount_rate'];
+        $this->recalculerTotaux($quote);
+
+        $quote->load(['creator', 'zone', 'items.product.unit', 'extras']);
+
+        return response()->json(['data' => $quote]);
+    }
+
     /** Totaux depuis les lignes, avec la remise et les taux de taxe figés de la proforma. */
     private function recalculerTotaux(Quote $quote): void
     {
