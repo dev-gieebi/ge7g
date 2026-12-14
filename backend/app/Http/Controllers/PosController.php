@@ -600,6 +600,41 @@ class PosController extends Controller
         return response()->json(['data' => $sale]);
     }
 
+    /**
+     * Avance reçue sur la facture : imprimée sous le TOTAL TTC avec le reste
+     * à payer. Jamais plus que le TOTAL TTC (frais annexes compris) ; 0 l'efface.
+     */
+    public function saveAvance(Request $request, PosSale $sale): JsonResponse
+    {
+        $this->authorizeUser($request, self::DELIVER_ROLES);
+
+        $validated = $request->validate([
+            'avance' => 'required|numeric|min:0',
+        ]);
+
+        if ($sale->annulee) {
+            abort(422, 'Une vente annulée ne peut plus être modifiée.');
+        }
+        if ($sale->soldee_le) {
+            abort(422, 'Une facture soldée est entièrement payée : pas d\'avance à saisir.');
+        }
+
+        $totalTtc = round((float) $sale->total + (float) $sale->extras()->sum('amount'), 2);
+        $avance = round((float) $validated['avance'], 2);
+        if ($avance > $totalTtc) {
+            throw ValidationException::withMessages([
+                'avance' => 'L\'avance ne peut pas dépasser le TOTAL TTC ('.number_format($totalTtc, 0, ',', ' ').' FCFA).',
+            ]);
+        }
+
+        $sale->avance = $avance > 0 ? $avance : null;
+        $sale->save();
+
+        $sale->load(['cashier', 'zone', 'items.product.unit', 'extras', 'envois.lignes']);
+
+        return response()->json(['data' => $sale]);
+    }
+
     public function show(Request $request, PosSale $sale): JsonResponse
     {
         $this->authorizeUser($request, self::VIEW_ROLES);

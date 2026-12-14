@@ -50,6 +50,13 @@ export function PosSaleDetailPage() {
     { keys: ["pos-sale", "pos-sales", "dashboard"], success: "Remise appliquée", body: (v) => v },
   );
 
+  // Avance reçue (null = valeur enregistrée sur la vente).
+  const [avance, setAvance] = useState<number | null>(null);
+  const saveAvance = useAction<{ avance: number }, PosSale>(
+    () => `/pos/sales/${id}/avance`,
+    { keys: ["pos-sale", "pos-sales"], success: "Avance enregistrée", body: (v) => v },
+  );
+
   const saveExtras = useAction<{ extras: { label: string; amount: number }[] }, PosSale>(
     () => `/pos/sales/${id}/extras`,
     { keys: ["pos-sale", "pos-sales"], success: "Frais annexes enregistrés", body: (v) => v },
@@ -369,6 +376,28 @@ export function PosSaleDetailPage() {
             onClick={() => applyDiscount.mutateAsync({ discount_rate: discountRate ?? Number(s.discount_rate ?? 0) }).then(() => setDiscountRate(null)).catch(() => {})}
           >
             Appliquer
+          </Button>
+        </div>
+      )}
+      {/* Avance reçue : imprimée sur la facture avec le reste à payer (0 pour l'effacer). */}
+      {!isCashier && canDiscount && !solde && !s.annulee && (
+        <div className="no-print mx-auto mb-4 flex max-w-3xl items-center justify-end gap-2 text-sm">
+          <label className="font-semibold">Avance reçue (FCFA)</label>
+          <NumberField
+            min={0}
+            step="any"
+            value={avance ?? Number(s.avance ?? 0)}
+            onValue={setAvance}
+            valide={(n) => n >= 0}
+            className="w-32 rounded-lg border border-ge7-black/10 px-2 py-1.5 text-right"
+          />
+          <Button
+            size="sm"
+            variant="purple"
+            loading={saveAvance.isPending}
+            onClick={() => saveAvance.mutateAsync({ avance: avance ?? Number(s.avance ?? 0) }).then(() => setAvance(null)).catch(() => {})}
+          >
+            Enregistrer
           </Button>
         </div>
       )}

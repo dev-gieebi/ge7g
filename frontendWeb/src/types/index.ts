@@ -461,9 +461,11 @@ export interface PosSale {
   annulee?: boolean;
   /** Vente soldée (enregistrée) : le tampon « Soldé » reste sur la facture. */
   soldee_le?: string | null;
+  /** Avance reçue : imprimée sous le TOTAL TTC avec le reste à payer. */
+  avance?: number | null;
   delivery_status?: "LIVREE" | "PARTIELLEMENT_LIVREE" | "A_LIVRER";
   invoice?: Invoice | null;
-  items?: { id: number; product?: PosProduct; quantity: number; delivered_quantity: number; remaining_quantity: number; unit_price: number; total: number }[];
+  items?: { id: number; product_id?: number; product?: PosProduct; quantity: number; delivered_quantity: number; remaining_quantity: number; unit_price: number; total: number }[];
   /** Envois (un par chauffeur) : chacun a son bon de livraison et sa liste de colisage. */
   envois?: PosSaleEnvoi[];
   created_at: string;
@@ -485,6 +487,10 @@ export interface QuoteItem {
   id: number;
   product?: PosProduct;
   quantity: number;
+  /** Quantité déjà basculée en facture (vente). */
+  quantite_facturee?: number;
+  /** Quantité encore à facturer. */
+  quantite_restante?: number;
   unit_price: number;
   total: number;
 }
@@ -513,6 +519,8 @@ export interface Quote {
   valid_until: string | null;
   notes: string | null;
   items?: QuoteItem[];
+  /** Ventes (factures) issues de cette proforma. */
+  ventes?: PosSale[];
   created_at: string;
 }
 

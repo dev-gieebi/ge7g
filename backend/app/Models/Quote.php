@@ -50,6 +50,12 @@ class Quote extends Model
         return $this->hasMany(QuoteItem::class);
     }
 
+    /** Ventes (factures) issues de cette proforma. */
+    public function ventes(): HasMany
+    {
+        return $this->hasMany(PosSale::class)->orderBy('id');
+    }
+
     /** Frais annexes (manutention, livraison…) imprimés sur la proforma. */
     public function extras(): MorphMany
     {

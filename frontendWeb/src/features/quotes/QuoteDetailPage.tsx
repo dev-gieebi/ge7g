@@ -1,11 +1,12 @@
 import { Link, useParams } from "react-router-dom";
 import { useEffect, useState } from "react";
-import { ArrowLeft, Plus, Printer, Send, CheckCircle2, Trash2, X, XCircle } from "lucide-react";
+import { ArrowLeft, Plus, Printer, Receipt, Send, CheckCircle2, Trash2, X, XCircle } from "lucide-react";
+import { FacturerProformaModal } from "./FacturerProformaModal";
 import type { Quote, QuoteStatus } from "@/types";
 import { useAction, useOne } from "@/lib/hooks";
 import { useAuth } from "@/lib/auth";
 import { useConfirmer } from "@/lib/confirmation";
-import { money, qty } from "@/lib/format";
+import { money, numeroDocument, qty } from "@/lib/format";
 import { hasRole } from "@/lib/rbac";
 import { Button, Card, ErrorState, Loading, NumberField, PageHeader, StatusBadge } from "@/components/ui";
 import { Devis } from "./Devis";
@@ -23,6 +24,8 @@ export function QuoteDetailPage() {
   const [extras, setExtras] = useState<{ label: string; amount: number }[]>([]);
   // Ajout de produits : seulement tant que la proforma n'est pas validée.
   const [ajout, setAjout] = useState(false);
+  // Proforma validée basculée en facture (articles choisis).
+  const [facturation, setFacturation] = useState(false);
   // Remise saisie (null = valeur enregistrée sur la proforma).
   const [discountRate, setDiscountRate] = useState<number | null>(null);
   const applyDiscount = useAction<{ discount_rate: number }, Quote>(
@@ -61,6 +64,9 @@ export function QuoteDetailPage() {
   if (quote.isLoading) return <Loading />;
   if (!quote.data) return <ErrorState message="Proforma introuvable" />;
   const q = quote.data;
+  // Articles pas encore facturés : la bascule en facture reste possible tant qu'il en reste.
+  const resteAFacturer = (q.items ?? []).some((it) => Number(it.quantite_restante ?? it.quantity) > 0);
+  const peutFacturer = canChangeStatus && (q.status === "VALIDE" || q.status === "ENVOYE") && resteAFacturer;
 
   return (
     <>
@@ -101,6 +107,11 @@ export function QuoteDetailPage() {
                   <XCircle size={15} /> Annuler
                 </Button>
               )}
+              {peutFacturer && (
+                <Button variant="green" onClick={() => setFacturation(true)}>
+                  <Receipt size={15} /> Basculer en facture
+                </Button>
+              )}
               {/* Impression seulement une fois la proforma validée (validée ou envoyée). */}
               {(q.status === "VALIDE" || q.status === "ENVOYE") && <Button onClick={() => window.print()}><Printer size={15} /> Imprimer</Button>}
             </>
@@ -136,6 +147,24 @@ export function QuoteDetailPage() {
               </li>
             ))}
           </ul>
+        </Card>
+      )}
+      {/* Factures (ventes) déjà issues de cette proforma. */}
+      {(q.ventes?.length ?? 0) > 0 && (
+        <Card className="no-print mx-auto mb-4 max-w-3xl" padded>
+          <h3 className="text-sm font-extrabold text-ge7-black/80">Factures issues de cette proforma</h3>
+          <ul className="mt-2 divide-y divide-ge7-black/5">
+            {q.ventes!.map((v) => (
+              <li key={v.id} className="flex items-center gap-3 py-2 text-sm">
+                <Link to={`/admin/caisse/ventes/${v.cle ?? v.id}`} className="font-bold text-ge7-purple hover:underline">{numeroDocument(v.number)}</Link>
+                <span className="min-w-0 flex-1 truncate text-xs text-ge7-black/60">
+                  {(v.items ?? []).map((it) => `${qty(Number(it.quantity))} ${(q.items ?? []).find((x) => x.product?.id === it.product_id)?.product?.name ?? ""}`).join(" · ")}
+                </span>
+                <span className="shrink-0 font-bold">{money(v.total)}</span>
+              </li>
+            ))}
+          </ul>
+          {!resteAFacturer && <p className="mt-2 text-xs font-semibold text-emerald-700">Tous les articles de la proforma sont facturés.</p>}
         </Card>
       )}
       {/* Remise : modifiable tant que la proforma n'est pas envoyée (brouillon ou validée). */}
@@ -222,6 +251,7 @@ export function QuoteDetailPage() {
         </>
       )}
       <div className="no-print mt-6 text-center"><Link to="/admin/devis"><Button variant="purple">Retour aux proformas</Button></Link></div>
+      {facturation && <FacturerProformaModal quote={q} onClose={() => setFacturation(false)} />}
       {ajout && (
         <AjoutProduitsModal
           titre={`Ajouter des produits à ${numeroProforma(q.number)}`}

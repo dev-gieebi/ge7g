@@ -9,6 +9,7 @@ use App\Models\QuoteItem;
 use App\Models\Tax;
 use App\Models\User;
 use App\Services\NumerotationService;
+use App\Services\ProformaFacturationService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Collection;
@@ -90,7 +91,7 @@ class QuoteController extends Controller
     {
         $this->authorizeUser($request, self::VIEW_ROLES);
 
-        $quote->load(['creator', 'zone', 'items.product.unit', 'extras']);
+        $quote->load(['creator', 'zone', 'items.product.unit', 'extras', 'ventes.items']);
 
         return response()->json(['data' => $quote]);
     }
@@ -314,6 +315,32 @@ class QuoteController extends Controller
         $quote->load(['creator', 'zone', 'items.product.unit', 'extras']);
 
         return response()->json(['data' => $quote]);
+    }
+
+    /**
+     * Proforma validée basculée en facture : les articles choisis deviennent
+     * une vente, sortie du stock immédiatement. Facturable en plusieurs fois.
+     */
+    public function facturer(Request $request, Quote $quote, ProformaFacturationService $facturation): JsonResponse
+    {
+        $user = $this->authorizeUser($request, self::STATUS_ROLES);
+
+        $validated = $request->validate([
+            'payment_method' => 'nullable|in:ESPECES,CARTE,CHEQUE,VIREMENT,MOBILE_MONEY,AUTRE',
+            'lignes' => 'required|array|min:1',
+            'lignes.*.quote_item_id' => 'required|integer|distinct',
+            'lignes.*.quantity' => 'required|numeric|gt:0',
+        ], [
+            'lignes.required' => 'Choisissez au moins un article à facturer.',
+            'lignes.min' => 'Choisissez au moins un article à facturer.',
+            'lignes.*.quantity.gt' => 'La quantité doit être supérieure à 0.',
+        ]);
+
+        // Mode de paiement non demandé à la bascule : « Autre » par défaut.
+        $sale = $facturation->facturer($quote, $validated['lignes'], $validated['payment_method'] ?? 'AUTRE', $user);
+        $sale->load(['cashier', 'zone', 'items.product.unit', 'extras']);
+
+        return response()->json(['data' => $sale], 201);
     }
 
     /** Totaux depuis les lignes, avec la remise et les taux de taxe figés de la proforma. */

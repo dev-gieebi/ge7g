@@ -74,6 +74,7 @@ Route::middleware('auth:api')->group(function () {
     Route::get('pos/sales/{sale}', [PosController::class, 'show']);
     Route::post('pos/sales/{sale}/discount', [PosController::class, 'applyDiscount']);
     Route::post('pos/sales/{sale}/extras', [PosController::class, 'saveExtras']);
+    Route::post('pos/sales/{sale}/avance', [PosController::class, 'saveAvance']);
     Route::post('pos/sales/{sale}/deliver', [PosController::class, 'deliver']);
     Route::post('pos/sales/{sale}/items', [PosController::class, 'addItems']);
     Route::delete('pos/sales/{sale}/items/{item}', [PosController::class, 'removeItem']);
@@ -88,6 +89,7 @@ Route::middleware('auth:api')->group(function () {
     Route::delete('quotes/{quote}/items/{item}', [QuoteController::class, 'removeItem']);
     Route::post('quotes/{quote}/extras', [QuoteController::class, 'saveExtras']);
     Route::post('quotes/{quote}/discount', [QuoteController::class, 'applyDiscount']);
+    Route::post('quotes/{quote}/facturer', [QuoteController::class, 'facturer']);
     Route::apiResource('quotes', QuoteController::class);
 
     Route::get('reports/sales/export', [ReportController::class, 'exportSales']);

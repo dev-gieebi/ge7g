@@ -34,6 +34,9 @@ export function Facture({ sale, originLabel, docTitle = "FACTURE", solde = false
   // s'ajoutent au TOTAL TTC et au montant en toutes lettres.
   const charges = extras.filter((x) => x.label.trim() !== "" && x.amount > 0);
   const grandTotal = Number(s.total) + charges.reduce((t, x) => t + x.amount, 0);
+  // Avance reçue (facture non soldée) : imprimée avec le reste à payer.
+  const avance = !solde && docTitle === "FACTURE" ? Number(s.avance ?? 0) : 0;
+  const resteAPayer = Math.max(0, grandTotal - avance);
 
   return (
     <div className="font-times mx-auto max-w-3xl bg-white px-4 py-2 text-[13px] leading-relaxed text-ge7-black shadow-soft print:max-w-none print:shadow-none">
@@ -166,6 +169,18 @@ export function Facture({ sale, originLabel, docTitle = "FACTURE", solde = false
               <span>TOTAL TTC</span>
               <span className="font-bold">{money(grandTotal)}</span>
             </div>
+            {avance > 0 && (
+              <div className="border border-ge7-black/80 p-1">
+                <div className="flex justify-between gap-10">
+                  <span className="text-[#065baf]/70 font-bold">AVANCE REÇUE</span>
+                  <span className="font-bold">{money(avance)}</span>
+                </div>
+                <div className="flex justify-between gap-10 font-extrabold text-red-700">
+                  <span>RESTE À PAYER</span>
+                  <span>{money(resteAPayer)}</span>
+                </div>
+              </div>
+            )}
           </div>
         </div>
 
@@ -173,6 +188,13 @@ export function Facture({ sale, originLabel, docTitle = "FACTURE", solde = false
           <span className="font-bold italic underline">{docTitle === "FACTURE" ? "Arrêtée la présente facture" : "Arrêté le présent document"} au montant de :</span>{" "}
           <strong>{moneyInWords(grandTotal)}</strong>
         </p>
+        {avance > 0 && (
+          <p className="mt-1">
+            <span className="font-bold italic underline">Avance reçue :</span> <strong>{moneyInWords(avance)}</strong>
+            {" · "}
+            <span className="font-bold italic underline">Reste à payer :</span> <strong>{moneyInWords(resteAPayer)}</strong>
+          </p>
+        )}
 
         {solde && (
           <div className="mt-8 flex justify-center">
