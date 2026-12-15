@@ -1,12 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft, CheckCircle2, Save, Trash2 } from "lucide-react";
+import { ArrowLeft, CheckCircle2, CloudOff, Loader2, Trash2 } from "lucide-react";
 import { api, del, post, put, toApiError } from "@/lib/api";
+import { useAuth } from "@/lib/auth";
 import { useOne } from "@/lib/hooks";
 import { useToast } from "@/lib/toast";
 import { useConfirmer } from "@/lib/confirmation";
 import { datetime, qty } from "@/lib/format";
+import { effacerSecours, ecrireSecours, lireSecours } from "@/lib/inventaireSecours";
 import type { InventaireDetail, PilotageReport } from "@/types";
 import { Button, Card, ErrorState, Loading, ModuleTabs, PageHeader, SearchInput, Select, Textarea } from "@/components/ui";
 import { APPRO_TABS } from "@/app/moduleTabs";
@@ -23,8 +25,20 @@ interface LigneSaisie {
   stock_theorique: number;
 }
 
+interface Saisie {
+  comptes: Record<number, string>;
+  notes: string;
+}
+
+/** État de l'enregistrement automatique sur le serveur. */
+type EtatSynchro = { type: "ok"; le: Date | null } | { type: "en_cours" } | { type: "hors_ligne" } | { type: "erreur"; message: string };
+
 const cell = "border border-ge7-black/15 px-2 py-1.5";
 const num = `${cell} text-right whitespace-nowrap`;
+/** Pause après la dernière frappe avant l'envoi automatique au serveur. */
+const DELAI_AUTO = 1500;
+/** Nouvel essai tant que la saisie n'a pas pu être envoyée (coupure réseau). */
+const DELAI_RELANCE = 20000;
 
 /** Quantité saisie valide (vide = article non compté). */
 const lire = (v: string | undefined): number | null => {
@@ -33,18 +47,30 @@ const lire = (v: string | undefined): number | null => {
   return Number.isFinite(n) && n >= 0 ? n : null;
 };
 
+const corps = (s: Saisie) => ({
+  notes: s.notes.trim() || null,
+  lignes: Object.entries(s.comptes)
+    .map(([pid, v]) => ({ product_id: Number(pid), stock_compte: lire(v) }))
+    .filter((l): l is { product_id: number; stock_compte: number } => l.stock_compte !== null),
+});
+
 /**
  * Saisie d'un inventaire : tous les articles sont listés avec leur stock
- * physique ; on tape la quantité comptée (vide = non compté). Le brouillon
- * peut être enregistré et repris ; la validation fige les écarts.
+ * théorique ; on tape la quantité comptée (vide = non compté). Le brouillon
+ * s'enregistre tout seul sur le serveur à chaque saisie, avec une copie de
+ * secours sur l'ordinateur en cas de coupure : on peut quitter la page,
+ * éteindre l'ordinateur ou perdre la connexion, puis reprendre plus tard.
+ * La validation fige les écarts.
  */
 export function InventaireDetailPage() {
   const { id } = useParams();
   const nouveau = id === undefined;
+  const cible = nouveau ? "nouveau" : String(id);
   const navigate = useNavigate();
   const qc = useQueryClient();
   const notify = useToast();
   const confirmer = useConfirmer();
+  const { user } = useAuth();
 
   const detail = useOne<InventaireDetail>("inventaire", nouveau ? null : `/inventaires/${id}`);
   const pilotage = useQuery({
@@ -58,19 +84,133 @@ export function InventaireDetailPage() {
   const [busy, setBusy] = useState(false);
   const [search, setSearch] = useState("");
   const [filtre, setFiltre] = useState<Filtre>("");
-  const initialise = useRef<number | null>(null);
+  const [synchro, setSynchro] = useState<EtatSynchro>({ type: "ok", le: null });
+  const initialise = useRef<string | null>(null);
+  // Id serveur de l'inventaire (créé au premier enregistrement automatique).
+  const idServeur = useRef<number | null>(nouveau ? null : Number(id));
+  const saisie = useRef<Saisie>({ comptes, notes });
+  saisie.current = { comptes, notes };
+  const enCours = useRef(false);
+  const monte = useRef(true);
 
-  // Reprise d'un brouillon : on recharge ses comptages une seule fois.
+  const valide = detail.data?.statut === "VALIDE";
+  // Valeurs à jour pour l'envoi fait au départ de la page (fermeture du composant).
+  const modifieRef = useRef(modifie);
+  modifieRef.current = modifie;
+  const valideRef = useRef(valide);
+  valideRef.current = valide;
+
+  /** Reprend la copie de secours non envoyée (coupure, ordinateur éteint…). */
+  const reprendreSecours = () => {
+    const s = user ? lireSecours(user.id, cible) : null;
+    if (!s) return false;
+    setComptes(s.comptes);
+    setNotes(s.notes);
+    setModifie(true);
+    return true;
+  };
+
+  // Chargement : brouillon du serveur, puis la copie de secours plus récente s'il y en a une.
   useEffect(() => {
-    if (detail.data && initialise.current !== detail.data.id) {
-      initialise.current = detail.data.id;
+    if (nouveau) {
+      if (initialise.current !== "nouveau") {
+        initialise.current = "nouveau";
+        if (reprendreSecours()) notify("Saisie non enregistrée reprise depuis cet ordinateur");
+      }
+      return;
+    }
+    if (detail.data && initialise.current !== String(detail.data.id)) {
+      initialise.current = String(detail.data.id);
+      idServeur.current = detail.data.id;
       setComptes(Object.fromEntries(detail.data.lignes.map((l) => [l.product_id, String(l.stock_compte)])));
       setNotes(detail.data.notes ?? "");
       setModifie(false);
+      if (detail.data.statut === "BROUILLON") {
+        if (reprendreSecours()) notify("Saisie non enregistrée reprise depuis cet ordinateur");
+      } else if (user) {
+        effacerSecours(user.id, String(detail.data.id));
+      }
     }
-  }, [detail.data]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [detail.data, nouveau]);
 
-  const valide = detail.data?.statut === "VALIDE";
+  /**
+   * Envoie la saisie au serveur (création au premier envoi). Sans réseau :
+   * la copie de secours reste et un nouvel essai est fait plus tard.
+   * Rien à envoyer sans modification, sauf demande explicite (`force`).
+   */
+  const synchroniser = async (force = false): Promise<boolean> => {
+    if (enCours.current || valideRef.current || !user) return false;
+    if (!force && !modifieRef.current) return true;
+    enCours.current = true;
+    if (monte.current) setSynchro({ type: "en_cours" });
+    const envoye = JSON.stringify(saisie.current);
+    try {
+      const etaitNouveau = idServeur.current === null;
+      if (etaitNouveau) {
+        const cree = await post<InventaireDetail>("/inventaires", corps(saisie.current));
+        idServeur.current = cree.id;
+      } else {
+        await put<InventaireDetail>(`/inventaires/${idServeur.current}`, corps(saisie.current));
+      }
+      const aJour = JSON.stringify(saisie.current) === envoye;
+      // Frappes pendant l'envoi : nouvel envoi juste après.
+      if (!aJour) setTimeout(() => void synchroniser(), DELAI_AUTO);
+      const idCible = String(idServeur.current);
+      if (aJour) {
+        effacerSecours(user.id, idCible);
+      } else {
+        // Frappes pendant l'envoi : gardées en secours pour le prochain envoi.
+        ecrireSecours(user.id, idCible, saisie.current);
+      }
+      if (etaitNouveau) effacerSecours(user.id, "nouveau");
+      void qc.invalidateQueries({ queryKey: ["inventaires"] });
+      if (monte.current) {
+        if (aJour) setModifie(false);
+        setSynchro({ type: "ok", le: new Date() });
+        if (etaitNouveau) navigate(`/admin/inventaires/${idServeur.current}`, { replace: true });
+      }
+      return true;
+    } catch (e) {
+      const err = toApiError(e);
+      if (monte.current) setSynchro(err.status ? { type: "erreur", message: err.message } : { type: "hors_ligne" });
+      return false;
+    } finally {
+      enCours.current = false;
+    }
+  };
+
+  // Chaque saisie : copie de secours immédiate, envoi au serveur après une courte pause.
+  useEffect(() => {
+    if (!modifie || valide || !user) return;
+    ecrireSecours(user.id, idServeur.current === null ? "nouveau" : String(idServeur.current), { comptes, notes });
+    const t = setTimeout(() => void synchroniser(), DELAI_AUTO);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [comptes, notes, modifie, valide]);
+
+  // Saisie pas encore envoyée (coupure) : nouvel essai régulier et au retour du réseau.
+  useEffect(() => {
+    if (!modifie || valide) return;
+    const relance = () => void synchroniser();
+    const t = setInterval(relance, DELAI_RELANCE);
+    window.addEventListener("online", relance);
+    return () => {
+      clearInterval(t);
+      window.removeEventListener("online", relance);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [modifie, valide]);
+
+  // Départ de la page (autre activité) : dernier envoi ; la copie de secours couvre l'échec.
+  useEffect(() => {
+    monte.current = true;
+    return () => {
+      monte.current = false;
+      void synchroniser();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   // Brouillon : tous les articles (stock actuel). Validé : lignes figées.
   const lignes: (LigneSaisie & { compte: number | null; ecart: number | null })[] = useMemo(() => {
@@ -106,42 +246,10 @@ export function InventaireDetailPage() {
   const nbEcarts = lignes.filter((l) => l.ecart !== null && l.ecart !== 0).length;
   const invalides = Object.entries(comptes).filter(([, v]) => v.trim() !== "" && lire(v) === null).length;
 
-  const payload = () => ({
-    notes: notes.trim() || null,
-    lignes: Object.entries(comptes)
-      .map(([pid, v]) => ({ product_id: Number(pid), stock_compte: lire(v) }))
-      .filter((l): l is { product_id: number; stock_compte: number } => l.stock_compte !== null),
-  });
-
-  /** Enregistre le brouillon ; renvoie son id (créé au premier enregistrement). */
-  const enregistrer = async (): Promise<number> => {
-    if (nouveau) {
-      const cree = await post<InventaireDetail>("/inventaires", payload());
-      return cree.id;
-    }
-    await put<InventaireDetail>(`/inventaires/${id}`, payload());
-    return Number(id);
-  };
-
   const rafraichir = () => {
     void qc.invalidateQueries({ queryKey: ["inventaires"] });
     void qc.invalidateQueries({ queryKey: ["inventaire"] });
     void qc.invalidateQueries({ queryKey: ["report-pilotage"] });
-  };
-
-  const sauver = async () => {
-    setBusy(true);
-    try {
-      const inventaireId = await enregistrer();
-      setModifie(false);
-      rafraichir();
-      notify("Brouillon enregistré");
-      if (nouveau) navigate(`/admin/inventaires/${inventaireId}`, { replace: true });
-    } catch (e) {
-      notify(toApiError(e).message, "error");
-    } finally {
-      setBusy(false);
-    }
   };
 
   const valider = async () => {
@@ -159,12 +267,24 @@ export function InventaireDetailPage() {
     if (!ok) return;
     setBusy(true);
     try {
-      const inventaireId = await enregistrer();
-      await post(`/inventaires/${inventaireId}/valider`);
+      // Dernière saisie envoyée avant la validation.
+      if (idServeur.current === null) {
+        const cree = await post<InventaireDetail>("/inventaires", corps(saisie.current));
+        idServeur.current = cree.id;
+      } else {
+        await put<InventaireDetail>(`/inventaires/${idServeur.current}`, corps(saisie.current));
+      }
+      await post(`/inventaires/${idServeur.current}/valider`);
+      modifieRef.current = false;
+      valideRef.current = true;
+      if (user) {
+        effacerSecours(user.id, "nouveau");
+        effacerSecours(user.id, String(idServeur.current));
+      }
       setModifie(false);
       rafraichir();
       notify("Inventaire validé");
-      if (nouveau) navigate(`/admin/inventaires/${inventaireId}`, { replace: true });
+      if (nouveau) navigate(`/admin/inventaires/${idServeur.current}`, { replace: true });
     } catch (e) {
       notify(toApiError(e).message, "error");
     } finally {
@@ -177,7 +297,11 @@ export function InventaireDetailPage() {
     if (!ok) return;
     setBusy(true);
     try {
-      await del(`/inventaires/${id}`);
+      await del(`/inventaires/${idServeur.current}`);
+      modifieRef.current = false;
+      valideRef.current = true;
+      if (user) effacerSecours(user.id, String(idServeur.current));
+      setModifie(false);
       rafraichir();
       notify("Brouillon supprimé");
       navigate("/admin/inventaires");
@@ -225,9 +349,6 @@ export function InventaireDetailPage() {
                   <Trash2 size={15} /> Supprimer
                 </Button>
               )}
-              <Button variant="secondary" loading={busy} disabled={invalides > 0} onClick={() => void sauver()}>
-                <Save size={15} /> Enregistrer le brouillon
-              </Button>
               <Button variant="green" loading={busy} disabled={nbComptes === 0 || invalides > 0} onClick={() => void valider()}>
                 <CheckCircle2 size={15} /> Valider l'inventaire
               </Button>
@@ -257,9 +378,7 @@ export function InventaireDetailPage() {
         ) : null}
       </div>
 
-      {modifie && !valide && (
-        <p className="mb-3 text-xs font-semibold text-amber-700">Modifications non enregistrées.</p>
-      )}
+      {!valide && <IndicateurSynchro synchro={synchro} modifie={modifie} />}
 
       <Card padded={false}>
         <div className="grid gap-3 px-5 pt-4 sm:grid-cols-3">
@@ -282,8 +401,8 @@ export function InventaireDetailPage() {
             </thead>
             <tbody>
               {visibles.map((l) => {
-                const saisie = comptes[l.product_id] ?? "";
-                const erreur = saisie.trim() !== "" && lire(saisie) === null;
+                const valeur = comptes[l.product_id] ?? "";
+                const erreur = valeur.trim() !== "" && lire(valeur) === null;
                 return (
                   <tr key={l.product_id} className={`transition hover:bg-ge7-gold-soft/40 ${l.ecart ? "bg-rose-50/60" : "odd:bg-ge7-cream/40"}`}>
                     <td className={`${cell} font-mono font-bold whitespace-nowrap`}>{l.reference}</td>
@@ -297,7 +416,7 @@ export function InventaireDetailPage() {
                         <input
                           type="text"
                           inputMode="decimal"
-                          value={saisie}
+                          value={valeur}
                           placeholder="Non compté"
                           aria-label={`Quantité comptée : ${l.designation}`}
                           onChange={(e) => {
@@ -321,5 +440,30 @@ export function InventaireDetailPage() {
         </div>
       </Card>
     </>
+  );
+}
+
+/** Où en est l'enregistrement du brouillon. */
+function IndicateurSynchro({ synchro, modifie }: { synchro: EtatSynchro; modifie: boolean }) {
+  if (synchro.type === "en_cours") {
+    return <p className="mb-3 inline-flex items-center gap-1.5 text-xs font-semibold text-ge7-black/60"><Loader2 size={13} className="animate-spin" /> Enregistrement du brouillon…</p>;
+  }
+  if (synchro.type === "hors_ligne") {
+    return (
+      <p className="mb-3 inline-flex items-center gap-1.5 text-xs font-semibold text-amber-700">
+        <CloudOff size={13} /> Pas de connexion : la saisie est gardée sur cet ordinateur et sera envoyée dès le retour de la connexion.
+      </p>
+    );
+  }
+  if (synchro.type === "erreur") {
+    return <p className="mb-3 text-xs font-semibold text-rose-700">Brouillon non enregistré sur le serveur : {synchro.message} La saisie reste gardée sur cet ordinateur.</p>;
+  }
+  if (modifie) return <p className="mb-3 text-xs font-semibold text-ge7-black/50">Enregistrement automatique en attente…</p>;
+  return synchro.le ? (
+    <p className="mb-3 inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-700">
+      <CheckCircle2 size={13} /> Brouillon enregistré automatiquement à {synchro.le.toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" })}. Vous pouvez quitter la page et reprendre plus tard.
+    </p>
+  ) : (
+    <p className="mb-3 text-xs font-semibold text-ge7-black/50">Le brouillon s'enregistre automatiquement à chaque saisie.</p>
   );
 }

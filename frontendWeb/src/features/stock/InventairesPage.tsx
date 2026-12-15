@@ -4,6 +4,8 @@ import { ModuleTabs, Badge, Button, DataTable, PageHeader, SearchInput, Select, 
 import { APPRO_TABS } from "@/app/moduleTabs";
 import { useListState, usePaginated } from "@/lib/hooks";
 import { datetime } from "@/lib/format";
+import { useAuth } from "@/lib/auth";
+import { lireSecours } from "@/lib/inventaireSecours";
 import type { Inventaire } from "@/types";
 
 export function StatutInventaire({ statut }: { statut: Inventaire["statut"] }) {
@@ -15,6 +17,8 @@ export function InventairesPage() {
   const navigate = useNavigate();
   const list = useListState({ per_page: 20 });
   const q = usePaginated<Inventaire>("inventaires", "/inventaires", list.params);
+  const { user } = useAuth();
+  const secoursNouveau = user ? lireSecours(user.id, "nouveau") : null;
 
   const columns: Column<Inventaire>[] = [
     { key: "numero", header: "N°", render: (i) => <span className="font-mono font-bold">{i.numero}</span> },
@@ -25,7 +29,7 @@ export function InventairesPage() {
       key: "ecarts",
       header: "Écarts",
       align: "right",
-      render: (i) => (i.statut === "VALIDE" ? <span className={i.ecarts_count ? "font-bold text-rose-600" : "text-emerald-700"}>{i.ecarts_count ?? 0}</span> : <span className="text-ge7-black/30">—</span>),
+      render: (i) => (i.statut === "VALIDE" ? <span className={i.ecarts_count ? "font-bold text-rose-600" : "text-emerald-700"}>{i.ecarts_count ?? 0}</span> : <span className="text-ge7-black/30"></span>),
     },
     { key: "user", header: "Par", render: (i) => i.user?.name ?? "" },
     { key: "valide_le", header: "Validé le", render: (i) => (i.valide_le ? `${datetime(i.valide_le)}${i.valide_par ? ` · ${i.valide_par.name}` : ""}` : "") },
@@ -44,6 +48,15 @@ export function InventairesPage() {
           </Button>
         }
       />
+      {/* Inventaire commencé sans connexion : pas encore sur le serveur, gardé sur cet ordinateur. */}
+      {secoursNouveau && (
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+          <span>
+            Un inventaire commencé sur cet ordinateur ({Object.keys(secoursNouveau.comptes).length} article(s) saisi(s), le {datetime(secoursNouveau.majLe)}) n'a pas encore été enregistré sur le serveur.
+          </span>
+          <Button size="sm" variant="secondary" onClick={() => navigate("/admin/inventaires/nouveau")}>Reprendre</Button>
+        </div>
+      )}
       <div className="mb-4 grid gap-3 sm:grid-cols-3">
         <SearchInput value={list.search} onChange={list.setSearch} placeholder="N°, notes…" className="sm:col-span-2" />
         <Select value={String(list.filters.statut ?? "")} onChange={(e) => list.setFilter("statut", e.target.value)}>
