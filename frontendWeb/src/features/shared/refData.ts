@@ -21,7 +21,13 @@ export const useChantiersRef = (clientId?: number | null) =>
     queryFn: () => all<Chantier>("/chantiers", clientId ? { client_id: clientId } : undefined),
     ...opts,
   });
-export const useProductsRef = () => useQuery({ queryKey: ["ref", "products"], queryFn: () => all<Product>("/products"), ...opts });
+/**
+ * Tous les produits (achats, prix…) : rechargés à chaque ouverture pour
+ * inclure aussitôt un produit qui vient d'être créé ou modifié, sans plafond
+ * pratique sur le nombre d'articles.
+ */
+export const useProductsRef = () =>
+  useQuery({ queryKey: ["ref", "products"], queryFn: () => all<Product>("/products", { per_page: 10000 }), staleTime: 0, refetchOnMount: "always" });
 export const useDriversRef = () => useQuery({ queryKey: ["ref", "drivers"], queryFn: () => all<Driver>("/drivers"), ...opts });
 export const useVehiclesRef = () => useQuery({ queryKey: ["ref", "vehicles"], queryFn: () => all<Vehicle>("/vehicles"), ...opts });
 /**
