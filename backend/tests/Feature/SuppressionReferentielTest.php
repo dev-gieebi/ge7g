@@ -100,6 +100,34 @@ class SuppressionReferentielTest extends TestCase
             ->assertJsonPath('data.items.0.product.reference', $produit->reference);
     }
 
+    public function test_produit_archive_restaure_par_le_super_admin(): void
+    {
+        $directeur = User::factory()->create(['role' => 'DG_ADMIN']);
+        $superAdmin = User::factory()->create(['role' => 'SUPERADMIN']);
+        $produit = $this->produit(Category::create(['name' => 'Fer', 'slug' => 'fer']), Unit::create(['name' => 'Pièce', 'symbol' => 'pc']));
+        $produit->delete();
+
+        $this->actingAs($directeur, 'api')->getJson('/api/products?archives=1')->assertForbidden();
+        $this->actingAs($superAdmin, 'api')->getJson('/api/products?archives=1')
+            ->assertOk()
+            ->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.id', $produit->id);
+
+        $this->actingAs($directeur, 'api')->postJson("/api/products/{$produit->id}/restaurer")->assertForbidden();
+
+        // Un produit actif du même nom bloque la restauration.
+        $doublon = $this->produit($produit->category, $produit->unit);
+        $this->actingAs($superAdmin, 'api')->postJson("/api/products/{$produit->id}/restaurer")
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors('name');
+        $doublon->forceDelete();
+
+        $this->actingAs($superAdmin, 'api')->postJson("/api/products/{$produit->id}/restaurer")->assertOk();
+        $this->assertNotSoftDeleted($produit);
+        $this->assertEquals(10, (float) $produit->refresh()->stock_quantity);
+        $this->actingAs($superAdmin, 'api')->postJson("/api/products/{$produit->id}/restaurer")->assertUnprocessable();
+    }
+
     public function test_seul_le_super_admin_peut_supprimer_un_bareme_de_prix(): void
     {
         $directeur = User::factory()->create(['role' => 'DG_ADMIN']);

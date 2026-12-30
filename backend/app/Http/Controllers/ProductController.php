@@ -44,6 +44,12 @@ class ProductController extends Controller
 
         $query = Product::query()->with(['category', 'unit']);
 
+        // Produits archivés (supprimés après usage) : liste réservée au Super admin.
+        if ($request->boolean('archives')) {
+            abort_unless($request->user()->role === 'SUPERADMIN', 403, 'Produits archivés réservés au Super admin.');
+            $query->onlyTrashed();
+        }
+
         if ($search = $request->input('search')) {
             $query->where(function ($q) use ($search) {
                 $q->where('name', 'like', "%{$search}%")
@@ -214,6 +220,24 @@ class ProductController extends Controller
         $this->deleteImage($product->getRawOriginal('image_url'));
 
         return response()->noContent();
+    }
+
+    /**
+     * Restauration d'un produit archivé (Super admin) : il revient dans le
+     * catalogue, la caisse et l'état du stock avec son stock et ses prix.
+     * Refusée si un produit actif porte déjà le même nom.
+     */
+    public function restaurer(Request $request, Product $product): JsonResponse
+    {
+        abort_unless($request->user()->role === 'SUPERADMIN', 403, 'Restauration réservée au Super admin.');
+        if (! $product->trashed()) {
+            abort(422, 'Ce produit n\'est pas archivé.');
+        }
+
+        $this->refuserDoublon($product->name, $product->type, $product->id);
+        $product->restore();
+
+        return response()->json(['data' => $product->load(['category', 'unit'])]);
     }
 
     private function prepareData(array $validated): array

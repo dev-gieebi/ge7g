@@ -59,6 +59,7 @@ Route::middleware('auth:api')->group(function () {
     Route::apiResource('units', UnitController::class);
     Route::apiResource('categories', CategoryController::class);
     Route::apiResource('products', ProductController::class);
+    Route::post('products/{product}/restaurer', [ProductController::class, 'restaurer'])->withTrashed();
     Route::apiResource('prices', PriceController::class);
 
     Route::post('purchases/{purchase}/receive', [PurchaseController::class, 'receive']);
