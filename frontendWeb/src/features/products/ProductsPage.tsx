@@ -1,13 +1,16 @@
 import { useState, type FormEvent } from "react";
 import { ModuleTabs } from "@/components/ui";
 import { CATALOGUE_TABS } from "@/app/moduleTabs";
-import { Plus, Trash2 } from "lucide-react";
+import { ArchiveRestore, Plus, Trash2 } from "lucide-react";
+import { useQueryClient } from "@tanstack/react-query";
+import { post, toApiError } from "@/lib/api";
+import { useToast } from "@/lib/toast";
 import type { Category, Product, Unit } from "@/types";
 import { fieldErrors, useCrud, useListState, usePaginated } from "@/lib/hooks";
 import { useAuth } from "@/lib/auth";
 import { useConfirmer } from "@/lib/confirmation";
 import { useCategories, useUnits } from "@/features/shared/refData";
-import { qty } from "@/lib/format";
+import { datetime, qty } from "@/lib/format";
 import {
   Badge,
   Button,
@@ -51,6 +54,36 @@ export function ProductsPage() {
   const { data: units } = useUnits();
   const [editing, setEditing] = useState<ProductForm | null>(null);
   const [editId, setEditId] = useState<number | null>(null);
+  // Vue des produits archivés (Super admin) : restauration possible.
+  const archives = list.filters.archives === "1";
+  const qc = useQueryClient();
+  const notify = useToast();
+  const [restauration, setRestauration] = useState<number | null>(null);
+
+  const restaurer = async (p: Product) => {
+    const ok = await confirmer({
+      titre: "Restaurer le produit ?",
+      message: (
+        <>
+          <p>Le produit <b>« {p.name} »</b> reviendra dans le catalogue, la caisse, les proformas et l'état du stock, avec son stock ({qty(p.stock_quantity, p.unit?.symbol)}) et ses prix.</p>
+        </>
+      ),
+      bouton: "Restaurer",
+      danger: false,
+    });
+    if (!ok) return;
+    setRestauration(p.id);
+    try {
+      await post(`/products/${p.id}/restaurer`);
+      // Le produit revient partout (catalogue, caisse, état du stock…).
+      void qc.invalidateQueries();
+      notify(`Produit « ${p.name} » restauré`);
+    } catch (e) {
+      notify(toApiError(e).message, "error");
+    } finally {
+      setRestauration(null);
+    }
+  };
 
   const open = (p?: Product) => {
     setEditId(p?.id ?? null);
@@ -81,7 +114,7 @@ export function ProductsPage() {
           </Button>
         }
       />
-      <div className="mb-4 grid gap-3 sm:grid-cols-4">
+      <div className={`mb-4 grid gap-3 ${estSuperAdmin ? "sm:grid-cols-5" : "sm:grid-cols-4"}`}>
         <SearchInput value={list.search} onChange={list.setSearch} placeholder="Nom, référence, type…" className="sm:col-span-2" />
         <Select value={String(list.filters.category_id ?? "")} onChange={(e) => list.setFilter("category_id", e.target.value)}>
           <option value="">Toutes les catégories</option>
@@ -94,6 +127,12 @@ export function ProductsPage() {
           <option value="low">Stock faible</option>
           <option value="out">Rupture</option>
         </Select>
+        {estSuperAdmin && (
+          <Select value={archives ? "1" : ""} onChange={(e) => list.setFilter("archives", e.target.value)}>
+            <option value="">Produits actifs</option>
+            <option value="1">Produits archivés</option>
+          </Select>
+        )}
       </div>
       <CardGrid
         data={data}
@@ -102,10 +141,29 @@ export function ProductsPage() {
         rowKey={(p) => p.id}
         page={list.page}
         onPageChange={list.setPage}
-        onCardClick={open}
-        emptyTitle="Aucun produit"
+        onCardClick={archives ? undefined : open}
+        emptyTitle={archives ? "Aucun produit archivé" : "Aucun produit"}
         carte={(p) => {
           const s = stockTone(p);
+          if (archives) {
+            return {
+              image: p.image_url,
+              initiale: p.name,
+              badge: <Badge tone="amber">Archivé</Badge>,
+              titre: p.name,
+              sousTitre: <span className="font-mono">{p.reference}</span>,
+              details: [
+                { label: "Stock", valeur: qty(p.stock_quantity, p.unit?.symbol) },
+                { label: "Archivé le", valeur: p.deleted_at ? datetime(p.deleted_at) : "" },
+              ],
+              pied: p.category?.name ? <Badge>{p.category.name}</Badge> : undefined,
+              actions: (
+                <Button size="sm" variant="secondary" loading={restauration === p.id} onClick={() => void restaurer(p)}>
+                  <ArchiveRestore size={14} /> Restaurer
+                </Button>
+              ),
+            };
+          }
           return {
             image: p.image_url,
             initiale: p.name,

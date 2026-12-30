@@ -128,6 +128,8 @@ export interface Product {
   visible_boutique?: boolean;
   description_publique?: string | null;
   mis_en_avant?: boolean;
+  /** Date d'archivage (produit supprimé après usage), sinon null. */
+  deleted_at?: string | null;
 }
 
 export interface Price {
