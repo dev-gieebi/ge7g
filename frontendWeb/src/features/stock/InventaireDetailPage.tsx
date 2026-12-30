@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft, CheckCircle2, CloudOff, Loader2, Trash2 } from "lucide-react";
+import { ArrowLeft, CheckCircle2, CloudOff, Loader2, RotateCcw, Trash2 } from "lucide-react";
+import { hasRole } from "@/lib/rbac";
 import { api, del, post, put, toApiError } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { useOne } from "@/lib/hooks";
@@ -13,7 +14,7 @@ import type { InventaireDetail, PilotageReport } from "@/types";
 import { Button, Card, ErrorState, Loading, ModuleTabs, PageHeader, SearchInput, Select, Textarea } from "@/components/ui";
 import { APPRO_TABS } from "@/app/moduleTabs";
 import { EcartValeur } from "./EtatStockTable";
-import { StatutInventaire } from "./InventairesPage";
+import { datesValidation, StatutInventaire } from "./InventairesPage";
 
 type Filtre = "" | "comptes" | "non_comptes" | "ecarts";
 
@@ -94,6 +95,9 @@ export function InventaireDetailPage() {
   const monte = useRef(true);
 
   const valide = detail.data?.statut === "VALIDE";
+  // Inventaire validé puis rouvert : seuls ses propres articles sont affichés.
+  const rouvert = !valide && !!detail.data?.rouvert_le;
+  const [articlesInventaire, setArticlesInventaire] = useState<Set<number>>(new Set());
   // Valeurs à jour pour l'envoi fait au départ de la page (fermeture du composant).
   const modifieRef = useRef(modifie);
   modifieRef.current = modifie;
@@ -123,6 +127,8 @@ export function InventaireDetailPage() {
       initialise.current = String(detail.data.id);
       idServeur.current = detail.data.id;
       setComptes(Object.fromEntries(detail.data.lignes.map((l) => [l.product_id, String(l.stock_compte)])));
+      // Liste figée au chargement : un article vidé reste affiché pour être recompté.
+      setArticlesInventaire(new Set(detail.data.lignes.map((l) => l.product_id)));
       setNotes(detail.data.notes ?? "");
       setModifie(false);
       if (detail.data.statut === "BROUILLON") {
@@ -133,6 +139,19 @@ export function InventaireDetailPage() {
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [detail.data, nouveau]);
+
+  // Articles déjà inventoriés : la case « stock réel » est pré-remplie avec leur
+  // dernier stock réel ; on le modifie si le comptage diffère (appliqué à la validation).
+  const prerempli = useRef(false);
+  const [dejaInventories, setDejaInventories] = useState<Set<number>>(new Set());
+  useEffect(() => {
+    // Inventaire rouvert : pas d'autres articles ajoutés.
+    if (prerempli.current || valide || rouvert || !pilotage.data || initialise.current === null) return;
+    prerempli.current = true;
+    const anciens = pilotage.data.etat_stock.filter((p) => p.stock_reel !== null);
+    setDejaInventories(new Set(anciens.map((p) => p.product_id)));
+    setComptes((c) => ({ ...Object.fromEntries(anciens.map((p) => [p.product_id, String(p.stock_reel)])), ...c }));
+  }, [pilotage.data, valide, rouvert, detail.data, nouveau]);
 
   /**
    * Envoie la saisie au serveur (création au premier envoi). Sans réseau :
@@ -217,7 +236,8 @@ export function InventaireDetailPage() {
     if (valide && detail.data) {
       return detail.data.lignes.map((l) => ({ ...l, compte: l.stock_compte, ecart: l.ecart }));
     }
-    return (pilotage.data?.etat_stock ?? []).map((p) => {
+    const produits = pilotage.data?.etat_stock ?? [];
+    return (rouvert ? produits.filter((p) => articlesInventaire.has(p.product_id)) : produits).map((p) => {
       const compte = lire(comptes[p.product_id]);
       return {
         product_id: p.product_id,
@@ -229,7 +249,7 @@ export function InventaireDetailPage() {
         ecart: compte === null ? null : Math.round((compte - p.stock_theorique) * 100) / 100,
       };
     });
-  }, [valide, detail.data, pilotage.data, comptes]);
+  }, [valide, rouvert, articlesInventaire, detail.data, pilotage.data, comptes]);
 
   const visibles = useMemo(() => {
     const s = search.trim().toLowerCase();
@@ -258,7 +278,7 @@ export function InventaireDetailPage() {
       message: (
         <>
           <p>{nbComptes} article(s) compté(s), dont <strong>{nbEcarts}</strong> avec un écart.</p>
-          <p className="mt-2">Les écarts positifs (surplus) seront ajoutés au stock et deviendront vendables. Les écarts négatifs (manques) ne diminuent pas le stock. L'inventaire ne pourra plus être modifié.</p>
+          <p className="mt-2">Le stock de chaque article sera remplacé par la quantité comptée (en plus comme en moins). Chaque correction est enregistrée dans les mouvements de stock avec votre nom. L'inventaire ne pourra plus être modifié.</p>
         </>
       ),
       bouton: "Valider",
@@ -285,6 +305,37 @@ export function InventaireDetailPage() {
       rafraichir();
       notify("Inventaire validé");
       if (nouveau) navigate(`/admin/inventaires/${idServeur.current}`, { replace: true });
+    } catch (e) {
+      notify(toApiError(e).message, "error");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  // Réouverture d'un inventaire validé : Direction et Super admin.
+  const peutRouvrir = hasRole(user, "DG_ADMIN");
+  const rouvrir = async () => {
+    const ok = await confirmer({
+      titre: "Rouvrir l'inventaire ?",
+      message: (
+        <>
+          <p>L'inventaire repasse en brouillon pour corriger les comptages. Le stock ne change pas tout de suite.</p>
+          <p className="mt-2">À la nouvelle validation, chaque article reprendra la quantité comptée et la différence sera tracée. La réouverture est enregistrée dans le journal d'audit.</p>
+        </>
+      ),
+      bouton: "Rouvrir",
+      danger: false,
+    });
+    if (!ok) return;
+    setBusy(true);
+    try {
+      await post(`/inventaires/${idServeur.current}/rouvrir`);
+      // Rechargement : les comptages repassent en saisie.
+      initialise.current = null;
+      valideRef.current = false;
+      modifieRef.current = false;
+      rafraichir();
+      notify("Inventaire rouvert en brouillon");
     } catch (e) {
       notify(toApiError(e).message, "error");
     } finally {
@@ -338,11 +389,22 @@ export function InventaireDetailPage() {
         }
         subtitle={
           inv
-            ? `Créé le ${datetime(inv.created_at)}${inv.user ? ` par ${inv.user.name}` : ""}${inv.valide_le ? ` · validé le ${datetime(inv.valide_le)}${inv.valide_par ? ` par ${inv.valide_par.name}` : ""}` : ""}`
-            : "Saisissez la quantité comptée pour chaque article. Laissez vide un article non compté."
+            ? [
+                `Créé le ${datetime(inv.created_at)}${inv.user ? ` par ${inv.user.name}` : ""}`,
+                datesValidation(inv).validation && `validé le ${datesValidation(inv).validation}`,
+                datesValidation(inv).miseAJour && `mis à jour le ${datesValidation(inv).miseAJour}`,
+                rouvert && inv.rouvert_le && `rouvert le ${datetime(inv.rouvert_le)} (seuls les articles de cet inventaire sont affichés)`,
+              ].filter(Boolean).join(" · ")
+            : "Saisissez la quantité comptée pour chaque article. Les articles déjà inventoriés sont pré-remplis avec leur dernier stock réel : modifiez la valeur si le comptage diffère. Laissez vide un article non compté."
         }
         action={
-          !valide && (
+          valide ? (
+            peutRouvrir && (
+              <Button variant="secondary" loading={busy} onClick={() => void rouvrir()}>
+                <RotateCcw size={15} /> Rouvrir l'inventaire
+              </Button>
+            )
+          ) : (
             <>
               {inv && (
                 <Button variant="ghost" disabled={busy} onClick={() => void supprimer()}>
@@ -424,6 +486,7 @@ export function InventaireDetailPage() {
                             setComptes((c) => ({ ...c, [l.product_id]: v }));
                             setModifie(true);
                           }}
+                          title={dejaInventories.has(l.product_id) ? "Pré-rempli avec le dernier stock réel inventorié" : undefined}
                           className={`ge7-input !py-1 text-right ${erreur ? "border-rose-400" : ""}`}
                         />
                       )}

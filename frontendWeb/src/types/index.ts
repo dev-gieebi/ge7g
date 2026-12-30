@@ -588,6 +588,11 @@ export interface Inventaire {
   user: Pick<User, "id" | "name"> | null;
   valide_par: Pick<User, "id" | "name"> | null;
   valide_le: string | null;
+  /** Dernière réouverture après validation (n'affiche alors que ses articles). */
+  rouvert_le?: string | null;
+  /** Première validation, gardée après réouverture (valide_le = dernière mise à jour). */
+  premiere_validation_le?: string | null;
+  premiere_validation_par?: Pick<User, "id" | "name"> | null;
   created_at: string;
   updated_at: string;
   lignes_count?: number;

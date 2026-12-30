@@ -100,6 +100,7 @@ Route::middleware('auth:api')->group(function () {
 
     // Inventaires physiques : comptage (brouillon) puis validation des écarts.
     Route::post('inventaires/{inventaire}/valider', [InventaireController::class, 'valider']);
+    Route::post('inventaires/{inventaire}/rouvrir', [InventaireController::class, 'rouvrir']);
     Route::apiResource('inventaires', InventaireController::class);
 
     // Commandes de la boutique en ligne (validation → facture + vente + stock).

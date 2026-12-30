@@ -9,6 +9,8 @@ use App\Models\Client;
 use App\Models\Commande;
 use App\Models\CommandeAnnotation;
 use App\Models\Facture;
+use App\Models\Inventaire;
+use App\Models\InventaireLigne;
 use App\Models\PosSale;
 use App\Models\PosSaleItem;
 use App\Models\Price;
@@ -101,6 +103,8 @@ class AppServiceProvider extends ServiceProvider
             StockMovement::class,
             PosSale::class,
             PosSaleItem::class,
+            Inventaire::class,
+            InventaireLigne::class,
         ];
 
         $oldValues = [];
@@ -161,6 +165,11 @@ class AppServiceProvider extends ServiceProvider
 
     private function auditSubjectLabel(Model $model): ?string
     {
-        return $model->name ?? $model->reference ?? $model->code ?? null;
+        // Ligne d'inventaire : « INV-… · produit » pour savoir quel article a changé.
+        if ($model instanceof InventaireLigne) {
+            return trim(($model->inventaire?->numero ?? '').' · '.($model->product?->name ?? ''), ' ·') ?: null;
+        }
+
+        return $model->name ?? $model->numero ?? $model->reference ?? $model->code ?? null;
     }
 }

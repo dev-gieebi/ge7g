@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Models\AuditLog;
 use App\Models\Category;
 use App\Models\Inventaire;
 use App\Models\Product;
@@ -71,13 +72,14 @@ class InventaireTest extends TestCase
             ->assertOk()
             ->assertJsonPath('data.statut', 'VALIDE');
 
+        // Manque : le stock prend la quantité comptée, le manque passe en sortie.
         $ligne = $this->ligneEtat($cdg, $manquant);
-        $this->assertEquals(50, $ligne['stock_theorique']);
+        $this->assertEquals(45, (float) $manquant->refresh()->stock_quantity);
+        $this->assertEquals(45, $ligne['stock_theorique']);
         $this->assertEquals(45, $ligne['stock_reel']);
-        $this->assertEquals(-5, $ligne['ecart']);
-
-        // Manque : le stock théorique n'est pas diminué.
-        $this->assertEquals(50, (float) $manquant->refresh()->stock_quantity);
+        $this->assertEquals(0, $ligne['ecart']);
+        $this->assertEquals(5, $ligne['sorties']);
+        $this->assertEquals(0, $ligne['entrees']);
 
         // Surplus : ajouté au stock, l'écart est résorbé.
         $ligneSurplus = $this->ligneEtat($cdg, $surplus);
@@ -117,7 +119,7 @@ class InventaireTest extends TestCase
         ]);
     }
 
-    public function test_manque_inventaire_ne_diminue_pas_le_stock(): void
+    public function test_manque_inventaire_remet_le_stock_a_la_quantite_comptee(): void
     {
         $dg = User::factory()->create(['role' => 'DG_ADMIN']);
         $produit = $this->produit(19);
@@ -129,9 +131,84 @@ class InventaireTest extends TestCase
             ->assertOk()
             ->assertJsonPath('data.lignes.0.ecart', -2);
 
-        $this->assertEquals(19, (float) $produit->refresh()->stock_quantity);
-        $this->assertDatabaseMissing('stock_movements', ['product_id' => $produit->id]);
-        $this->assertEquals(-2, $this->ligneEtat($dg, $produit)['ecart']);
+        $this->assertEquals(17, (float) $produit->refresh()->stock_quantity);
+        $this->assertDatabaseHas('stock_movements', [
+            'product_id' => $produit->id,
+            'type' => 'AJUSTEMENT',
+            'quantity' => -2,
+            'balance_after' => 17,
+            'user_id' => $dg->id,
+            'reference_type' => 'Inventaire',
+        ]);
+        $this->assertEquals(0, $this->ligneEtat($dg, $produit)['ecart']);
+    }
+
+    public function test_modifications_du_brouillon_tracees_dans_le_journal(): void
+    {
+        $dg = User::factory()->create(['role' => 'DG_ADMIN']);
+        $produit = $this->produit(10);
+
+        $id = $this->actingAs($dg, 'api')->postJson('/api/inventaires', [
+            'lignes' => [['product_id' => $produit->id, 'stock_compte' => 10]],
+        ])->json('data.id');
+
+        // Même valeur renvoyée (enregistrement automatique) : rien de nouveau dans le journal.
+        $this->actingAs($dg, 'api')->putJson("/api/inventaires/{$id}", ['lignes' => [['product_id' => $produit->id, 'stock_compte' => 10]]])->assertOk();
+        $this->assertSame(0, AuditLog::where('subject_type', 'InventaireLigne')->where('action', 'MODIFIE')->count());
+
+        $this->actingAs($dg, 'api')->putJson("/api/inventaires/{$id}", ['lignes' => [['product_id' => $produit->id, 'stock_compte' => 11]]])->assertOk();
+
+        $log = AuditLog::where('subject_type', 'InventaireLigne')->where('action', 'MODIFIE')->sole();
+        $this->assertSame($dg->id, $log->user_id);
+        $this->assertEquals(10, (float) $log->old_values['stock_compte']);
+        $this->assertEquals(11, (float) $log->new_values['stock_compte']);
+
+        // Brouillon : le stock n'a pas bougé ; il change à la validation.
+        $this->assertEquals(10, (float) $produit->refresh()->stock_quantity);
+        $this->actingAs($dg, 'api')->postJson("/api/inventaires/{$id}/valider")->assertOk();
+        $this->assertEquals(11, (float) $produit->refresh()->stock_quantity);
+    }
+
+    public function test_inventaire_valide_rouvert_puis_revalide(): void
+    {
+        $dg = User::factory()->create(['role' => 'DG_ADMIN']);
+        $cdg = User::factory()->create(['role' => 'CDG_ADMIN']);
+        $produit = $this->produit(10);
+
+        $id = $this->actingAs($dg, 'api')->postJson('/api/inventaires', [
+            'lignes' => [['product_id' => $produit->id, 'stock_compte' => 11]],
+        ])->json('data.id');
+        $premiere = $this->actingAs($dg, 'api')->postJson("/api/inventaires/{$id}/valider")->assertOk()->json('data.premiere_validation_le');
+        $this->assertNotNull($premiere);
+        $this->assertEquals(11, (float) $produit->refresh()->stock_quantity);
+        $this->travel(2)->hours();
+
+        // L'approvisionneur ne rouvre pas ; la Direction oui.
+        $this->actingAs($cdg, 'api')->postJson("/api/inventaires/{$id}/rouvrir")->assertForbidden();
+        $this->actingAs($dg, 'api')->postJson("/api/inventaires/{$id}/rouvrir")
+            ->assertOk()
+            ->assertJsonPath('data.statut', 'BROUILLON')
+            ->assertJsonPath('data.valide_le', null)
+            ->assertJsonPath('data.rouvert_le', fn ($v) => is_string($v) && $v !== '')
+            ->assertJsonPath('data.premiere_validation_le', $premiere);
+        $this->assertSame(1, AuditLog::where('subject_type', 'Inventaire')->where('subject_id', $id)->where('action', 'MODIFIE')
+            ->get()->filter(fn ($l) => ($l->new_values['statut'] ?? null) === 'BROUILLON')->count());
+
+        // Rouvert : le stock reste à 11 ; correction à 7 puis nouvelle validation.
+        $this->assertEquals(11, (float) $produit->refresh()->stock_quantity);
+        $this->actingAs($dg, 'api')->putJson("/api/inventaires/{$id}", ['lignes' => [['product_id' => $produit->id, 'stock_compte' => 7]]])->assertOk();
+        $revalide = $this->actingAs($dg, 'api')->postJson("/api/inventaires/{$id}/valider")->assertOk()
+            ->assertJsonPath('data.id', $id)
+            ->assertJsonPath('data.premiere_validation_le', $premiere);
+        // Même inventaire (aucun autre créé) ; la date de mise à jour est la nouvelle validation.
+        $this->assertSame(1, Inventaire::count());
+        $this->assertNotEquals($premiere, $revalide->json('data.valide_le'));
+
+        $this->assertEquals(7, (float) $produit->refresh()->stock_quantity);
+        $this->assertDatabaseHas('stock_movements', ['product_id' => $produit->id, 'type' => 'AJUSTEMENT', 'quantity' => -4, 'balance_after' => 7]);
+
+        $this->actingAs($dg, 'api')->postJson("/api/inventaires/{$id}/rouvrir")->assertOk();
+        $this->actingAs($dg, 'api')->postJson("/api/inventaires/{$id}/rouvrir")->assertStatus(422);
     }
 
     public function test_les_mouvements_apres_comptage_suivent_le_stock_reel(): void
@@ -146,17 +223,17 @@ class InventaireTest extends TestCase
 
         // Vente de 10 après le comptage.
         $this->travel(1)->minutes();
-        $produit->update(['stock_quantity' => 40]);
+        $this->assertEquals(45, (float) $produit->refresh()->stock_quantity);
+        $produit->update(['stock_quantity' => 35]);
         StockMovement::create([
             'product_id' => $produit->id, 'type' => 'VENTE', 'quantity' => -10,
-            'balance_after' => 40, 'reference_type' => 'PosSale', 'reference_id' => 1,
+            'balance_after' => 35, 'reference_type' => 'PosSale', 'reference_id' => 1,
         ]);
 
         $ligne = $this->ligneEtat($dg, $produit);
-        $this->assertEquals(40, $ligne['stock_theorique']);
+        $this->assertEquals(35, $ligne['stock_theorique']);
         $this->assertEquals(35, $ligne['stock_reel']);
-        // L'écart constaté au comptage reste le même.
-        $this->assertEquals(-5, $ligne['ecart']);
+        $this->assertEquals(0, $ligne['ecart']);
     }
 
     public function test_etat_du_stock_par_periode(): void
@@ -183,20 +260,20 @@ class InventaireTest extends TestCase
 
         $mouvement('2026-04-05 10:00', 'ENTREE', 20);
         $mouvement('2026-04-10 10:00', 'VENTE', -5);
-        $produit->update(['stock_quantity' => 85]);
+        $produit->update(['stock_quantity' => 83]);
         $this->travelBack();
 
         $ligne = fn (array $periode) => collect(
             $this->actingAs($dg, 'api')->getJson('/api/reports/pilotage?'.http_build_query($periode))->assertOk()->json('data.etat_stock')
         )->firstWhere('product_id', $produit->id);
 
-        // Mars : 0 + 100 − 30 = 70, inventaire du 15/03 : 68 (écart −2).
+        // Mars : 0 + 100 − 30 = 70, inventaire du 15/03 : 68 → stock remis à 68 (manque de 2 en sortie).
         $mars = $ligne(['from' => '2026-03-01', 'to' => '2026-03-31']);
-        $this->assertEquals([0, 100, 30, 70, 68, -2], [$mars['stock_initial'], $mars['entrees'], $mars['sorties'], $mars['stock_theorique'], $mars['stock_reel'], $mars['ecart']]);
+        $this->assertEquals([0, 100, 32, 68, 68, 0], [$mars['stock_initial'], $mars['entrees'], $mars['sorties'], $mars['stock_theorique'], $mars['stock_reel'], $mars['ecart']]);
 
-        // Avril : 70 + 20 − 5 = 85 ; stock réel 68 + 20 − 5 = 83.
+        // Avril : 68 + 20 − 5 = 83.
         $avril = $ligne(['from' => '2026-04-01', 'to' => '2026-04-30']);
-        $this->assertEquals([70, 20, 5, 85, 83, -2], [$avril['stock_initial'], $avril['entrees'], $avril['sorties'], $avril['stock_theorique'], $avril['stock_reel'], $avril['ecart']]);
+        $this->assertEquals([68, 20, 5, 83, 83, 0], [$avril['stock_initial'], $avril['entrees'], $avril['sorties'], $avril['stock_theorique'], $avril['stock_reel'], $avril['ecart']]);
 
         // Avant l'inventaire : pas encore de stock réel.
         $debutMars = $ligne(['to' => '2026-03-12']);

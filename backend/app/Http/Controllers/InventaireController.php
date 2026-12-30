@@ -43,7 +43,7 @@ class InventaireController extends Controller
         $this->authorizeUser($request);
 
         $query = Inventaire::query()
-            ->with(['user:id,name', 'validePar:id,name'])
+            ->with(['user:id,name', 'validePar:id,name', 'premiereValidationPar:id,name'])
             ->withCount([
                 'lignes',
                 'lignes as ecarts_count' => fn ($q) => $q->whereNotNull('ecart')->where('ecart', '!=', 0),
@@ -119,8 +119,9 @@ class InventaireController extends Controller
     /**
      * Validation : fige le stock théorique et l'écart de chaque ligne, et
      * enregistre le comptage sur l'article (stock réel de l'état du stock).
-     * Écart positif (surplus compté) : ajouté au stock, donc vendable.
-     * Écart négatif (manque) : le stock n'est pas diminué, l'écart reste visible.
+     * Le stock de chaque article prend la quantité comptée (10 compté 11 → 11,
+     * 10 compté 7 → 7), tracé par un mouvement d'ajustement (qui, quand,
+     * ancien → nouveau). Rien ne change en base tant que l'inventaire est en brouillon.
      */
     public function valider(Request $request, Inventaire $inventaire): JsonResponse
     {
@@ -145,17 +146,48 @@ class InventaireController extends Controller
                 $ligne->update(['stock_theorique' => $theorique, 'ecart' => $ecart]);
                 $produit->update(['physical_stock' => $compte, 'physical_stock_at' => $maintenant]);
 
-                if ($ecart > 0) {
-                    $this->ajouterSurplus($produit, $ecart, $inventaire, $user, $maintenant);
+                if ($ecart != 0) {
+                    $this->ajusterStock($produit, $compte, $ecart, $inventaire, $user, $maintenant);
                 }
             }
 
+            // Revalidation après réouverture : même inventaire, la première
+            // validation est gardée et celle-ci devient la date de mise à jour.
             $inventaire->update([
                 'statut' => Inventaire::VALIDE,
                 'valide_par' => $user->id,
                 'valide_le' => $maintenant,
+                'premiere_validation_le' => $inventaire->premiere_validation_le ?? $maintenant,
+                'premiere_validation_par' => $inventaire->premiere_validation_par ?? $user->id,
             ]);
         });
+
+        return response()->json(['data' => $this->detail($inventaire->refresh())]);
+    }
+
+    /**
+     * Inventaire validé rouvert en brouillon pour corriger des comptages
+     * (Direction et Super admin). Le stock n'est pas touché à la réouverture :
+     * à la nouvelle validation, chaque article reprend la quantité comptée et
+     * la différence est tracée par un nouvel ajustement. La réouverture
+     * elle-même est tracée dans le journal d'audit.
+     */
+    public function rouvrir(Request $request, Inventaire $inventaire): JsonResponse
+    {
+        $user = $this->authorizeUser($request);
+        if (! in_array($user->role, DashboardController::FINANCE_ROLES, true)) {
+            abort(403, 'Réouverture réservée à la Direction et au Super admin.');
+        }
+        if ($inventaire->estBrouillon()) {
+            abort(422, 'Cet inventaire est déjà en brouillon.');
+        }
+
+        $inventaire->update([
+            'statut' => Inventaire::BROUILLON,
+            'valide_par' => null,
+            'valide_le' => null,
+            'rouvert_le' => now(),
+        ]);
 
         return response()->json(['data' => $this->detail($inventaire->refresh())]);
     }
@@ -171,22 +203,23 @@ class InventaireController extends Controller
     }
 
     /**
-     * Surplus constaté à l'inventaire : ajouté au stock, tracé par un
-     * mouvement d'ajustement (compté dans les entrées de l'état du stock).
+     * Stock mis à la quantité comptée, tracé par un mouvement d'ajustement
+     * (+ en entrée, − en sortie dans l'état du stock).
      */
-    private function ajouterSurplus(Product $produit, float $surplus, Inventaire $inventaire, User $user, Carbon $date): void
+    private function ajusterStock(Product $produit, float $compte, float $ecart, Inventaire $inventaire, User $user, Carbon $date): void
     {
-        $produit->update(['stock_quantity' => round((float) $produit->stock_quantity + $surplus, 4)]);
+        $ancien = (float) $produit->stock_quantity;
+        $produit->update(['stock_quantity' => $compte]);
 
         $mouvement = new StockMovement([
             'product_id' => $produit->id,
             'type' => 'AJUSTEMENT',
-            'quantity' => $surplus,
-            'balance_after' => $produit->stock_quantity,
+            'quantity' => $ecart,
+            'balance_after' => $compte,
             'reference_type' => 'Inventaire',
             'reference_id' => $inventaire->id,
             'reference_number' => $inventaire->numero,
-            'note' => 'Surplus constaté à l\'inventaire',
+            'note' => 'Inventaire '.$inventaire->numero.' : stock '.$this->nombre($ancien).' → '.$this->nombre($compte),
             'user_id' => $user->id,
         ]);
         // Même horodatage que la validation : le mouvement n'est pas recompté
@@ -218,18 +251,43 @@ class InventaireController extends Controller
         ]);
     }
 
-    /** @param  list<array{product_id: int, stock_compte: numeric}>  $lignes */
+    /**
+     * Synchronise les comptages : seules les lignes ajoutées, modifiées ou
+     * retirées sont touchées, pour que le journal d'audit trace précisément
+     * chaque changement (qui, quand, ancienne → nouvelle quantité).
+     *
+     * @param  list<array{product_id: int, stock_compte: numeric}>  $lignes
+     */
     private function remplacerLignes(Inventaire $inventaire, array $lignes): void
     {
-        $inventaire->lignes()->delete();
+        $existantes = $inventaire->lignes()->get()->keyBy('product_id');
+        $recues = collect($lignes)->keyBy(fn (array $l) => (int) $l['product_id']);
 
-        foreach ($lignes as $ligne) {
-            InventaireLigne::create([
-                'inventaire_id' => $inventaire->id,
-                'product_id' => $ligne['product_id'],
-                'stock_compte' => $ligne['stock_compte'],
-            ]);
+        foreach ($existantes as $productId => $ligne) {
+            if (! $recues->has($productId)) {
+                $ligne->delete();
+            }
         }
+
+        foreach ($recues as $productId => $l) {
+            $compte = round((float) $l['stock_compte'], 4);
+            $ligne = $existantes->get($productId);
+
+            if (! $ligne) {
+                InventaireLigne::create([
+                    'inventaire_id' => $inventaire->id,
+                    'product_id' => $productId,
+                    'stock_compte' => $compte,
+                ]);
+            } elseif (round((float) $ligne->stock_compte, 4) !== $compte) {
+                $ligne->update(['stock_compte' => $compte]);
+            }
+        }
+    }
+
+    private function nombre(float $n): string
+    {
+        return rtrim(rtrim(number_format($n, 4, ',', ' '), '0'), ',');
     }
 
     /**
@@ -240,7 +298,7 @@ class InventaireController extends Controller
      */
     private function detail(Inventaire $inventaire): array
     {
-        $inventaire->load(['user:id,name', 'validePar:id,name', 'lignes.product.unit']);
+        $inventaire->load(['user:id,name', 'validePar:id,name', 'premiereValidationPar:id,name', 'lignes.product.unit']);
 
         $lignes = $inventaire->lignes
             ->map(function (InventaireLigne $l) use ($inventaire) {
@@ -271,6 +329,9 @@ class InventaireController extends Controller
             'user' => $inventaire->user,
             'valide_par' => $inventaire->validePar,
             'valide_le' => $inventaire->valide_le?->toIso8601String(),
+            'rouvert_le' => $inventaire->rouvert_le?->toIso8601String(),
+            'premiere_validation_le' => $inventaire->premiere_validation_le?->toIso8601String(),
+            'premiere_validation_par' => $inventaire->premiereValidationPar,
             'created_at' => $inventaire->created_at?->toIso8601String(),
             'updated_at' => $inventaire->updated_at?->toIso8601String(),
             'lignes' => $lignes,

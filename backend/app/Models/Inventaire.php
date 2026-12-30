@@ -11,7 +11,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
  * Inventaire physique : comptage des articles en magasin (BROUILLON tant
  * qu'il est en cours, VALIDE une fois les écarts figés).
  */
-#[Fillable(['numero', 'statut', 'notes', 'user_id', 'valide_par', 'valide_le'])]
+#[Fillable(['numero', 'statut', 'notes', 'user_id', 'valide_par', 'valide_le', 'rouvert_le', 'premiere_validation_le', 'premiere_validation_par'])]
 class Inventaire extends Model
 {
     public const BROUILLON = 'BROUILLON';
@@ -20,7 +20,13 @@ class Inventaire extends Model
 
     protected function casts(): array
     {
-        return ['valide_le' => 'datetime'];
+        return ['valide_le' => 'datetime', 'rouvert_le' => 'datetime', 'premiere_validation_le' => 'datetime'];
+    }
+
+    /** Auteur de la première validation (gardé quand l'inventaire est rouvert puis revalidé). */
+    public function premiereValidationPar(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'premiere_validation_par');
     }
 
     public function lignes(): HasMany
