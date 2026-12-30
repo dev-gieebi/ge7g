@@ -260,9 +260,11 @@ class ReportController extends Controller
         $mouvements = StockMovement::query()
             ->when($debut, fn ($q) => $q->where('created_at', '>=', $debut))
             ->when($fin, fn ($q) => $q->where('created_at', '<=', $fin))
-            // Ajustement d'inventaire négatif (manque) : compté en sortie, pas en entrée.
-            ->selectRaw("product_id, CASE WHEN type = 'AJUSTEMENT' AND quantity < 0 THEN 'AJUSTEMENT_MOINS' ELSE type END as type, SUM(quantity) as total")
-            ->groupByRaw("product_id, CASE WHEN type = 'AJUSTEMENT' AND quantity < 0 THEN 'AJUSTEMENT_MOINS' ELSE type END")
+            // Ajustement d'inventaire négatif (manque) : compté à part (total_moins),
+            // en sortie et pas en entrée. Regroupement sur de simples colonnes
+            // pour rester accepté par MySQL comme par MariaDB (ONLY_FULL_GROUP_BY).
+            ->selectRaw("product_id, type, SUM(CASE WHEN type = 'AJUSTEMENT' AND quantity < 0 THEN 0 ELSE quantity END) as total, SUM(CASE WHEN type = 'AJUSTEMENT' AND quantity < 0 THEN quantity ELSE 0 END) as total_moins")
+            ->groupBy('product_id', 'type')
             ->get()
             ->groupBy('product_id');
 
@@ -287,7 +289,7 @@ class ReportController extends Controller
             // Sorties = quantité vendue sortie du stock (caisse + commandes en
             // ligne, stockées en négatif), moins les retours (produit retiré
             // d'une vente, commande annulée) remis en stock.
-            $sorties = round(abs($total('VENTE') + $total('SORTIE_VENTE')) - $total('RETOUR_ANNULATION') + abs($total('AJUSTEMENT_MOINS')), 2);
+            $sorties = round(abs($total('VENTE') + $total('SORTIE_VENTE')) - $total('RETOUR_ANNULATION') + abs((float) ($parType->get('AJUSTEMENT')?->total_moins ?? 0)), 2);
             $theorique = round((float) $p->stock_quantity - (float) ($apresFin->get($p->id) ?? 0), 2);
             $comptage = $comptages->get($p->id);
             $physique = $comptage ? round($comptage['compte'], 2) : null;
