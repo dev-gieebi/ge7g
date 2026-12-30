@@ -22,7 +22,7 @@ class StockService
      */
     public function deduire(int $produitId, float $quantite, Commande $commande, ?User $user, ?string $note = null, ?BonLivraison $bon = null): void
     {
-        $produit = Product::lockForUpdate()->findOrFail($produitId);
+        $produit = Product::withTrashed()->lockForUpdate()->findOrFail($produitId);
 
         $disponible = (float) $produit->stock_quantity - (float) $produit->reserved_quantity;
         if ($disponible + 0.0001 < $quantite) {
@@ -50,7 +50,7 @@ class StockService
     /** Vérifie, sans rien déduire, que le stock disponible couvre la quantité. */
     public function verifier(int $produitId, float $quantite): void
     {
-        $produit = Product::findOrFail($produitId);
+        $produit = Product::withTrashed()->findOrFail($produitId);
         $disponible = (float) $produit->stock_quantity - (float) $produit->reserved_quantity;
 
         if ($disponible + 0.0001 < $quantite) {
@@ -69,7 +69,7 @@ class StockService
     /** Remet en stock les quantités sorties d'une commande annulée. */
     public function remettre(int $produitId, float $quantite, Commande $commande, ?User $user): void
     {
-        $produit = Product::lockForUpdate()->findOrFail($produitId);
+        $produit = Product::withTrashed()->lockForUpdate()->findOrFail($produitId);
         $produit->stock_quantity = (float) $produit->stock_quantity + $quantite;
         $produit->save();
 

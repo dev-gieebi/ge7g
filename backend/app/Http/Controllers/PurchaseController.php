@@ -94,7 +94,7 @@ class PurchaseController extends Controller
             'supplier_id' => 'required|integer|exists:suppliers,id',
             'date' => 'required|date',
             'items' => 'required|array|min:1',
-            'items.*.product_id' => 'required|integer|exists:products,id',
+            'items.*.product_id' => 'required|integer|exists:products,id,deleted_at,NULL',
             'items.*.quantity' => 'required|numeric|min:0.01',
             'items.*.unit_price' => 'required|numeric|min:0',
         ]);
@@ -142,7 +142,7 @@ class PurchaseController extends Controller
             'supplier_id' => 'sometimes|integer|exists:suppliers,id',
             'date' => 'sometimes|date',
             'items' => 'sometimes|array|min:1',
-            'items.*.product_id' => 'required_with:items|integer|exists:products,id',
+            'items.*.product_id' => 'required_with:items|integer|exists:products,id,deleted_at,NULL',
             'items.*.quantity' => 'required_with:items|numeric|min:0.01',
             'items.*.unit_price' => 'required_with:items|numeric|min:0',
         ]);
@@ -182,7 +182,7 @@ class PurchaseController extends Controller
 
         DB::transaction(function () use ($request, $purchase) {
             $items = $purchase->items()->with('product')->get()->filter(fn (PurchaseItem $i) => (float) $i->received_quantity > 0);
-            $products = Product::whereIn('id', $items->pluck('product_id'))->lockForUpdate()->get()->keyBy('id');
+            $products = Product::withTrashed()->whereIn('id', $items->pluck('product_id'))->lockForUpdate()->get()->keyBy('id');
 
             // Quantité reçue par produit (un produit peut figurer sur plusieurs lignes).
             $recuParProduit = $items->groupBy('product_id')->map(fn ($lignes) => (float) $lignes->sum('received_quantity'));
@@ -263,7 +263,7 @@ class PurchaseController extends Controller
                 $item->received_quantity = (float) $item->received_quantity + $qty;
                 $item->save();
 
-                $product = Product::lockForUpdate()->findOrFail($item->product_id);
+                $product = Product::withTrashed()->lockForUpdate()->findOrFail($item->product_id);
                 $newStock = (float) $product->stock_quantity + $qty;
                 $product->stock_quantity = $newStock;
                 $product->save();

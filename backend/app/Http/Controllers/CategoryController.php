@@ -139,7 +139,7 @@ class CategoryController extends Controller
     {
         abort_unless($request->user()->role === 'SUPERADMIN', 403, 'Suppression réservée au Super admin.');
 
-        $nombre = Product::where('category_id', $category->id)->count();
+        $nombre = Product::withTrashed()->where('category_id', $category->id)->count();
         if ($nombre > 0) {
             throw ValidationException::withMessages([
                 'category' => "Impossible de supprimer : la catégorie « {$category->name} » est liée à {$nombre} produit(s).",

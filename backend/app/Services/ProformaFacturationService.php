@@ -34,7 +34,7 @@ class ProformaFacturationService
 
         return DB::transaction(function () use ($quote, $lignes, $modePaiement, $user) {
             $items = $quote->items()->lockForUpdate()->get()->keyBy('id');
-            $produits = Product::query()->whereKey($items->pluck('product_id'))->lockForUpdate()->get()->keyBy('id');
+            $produits = Product::withTrashed()->whereKey($items->pluck('product_id'))->lockForUpdate()->get()->keyBy('id');
 
             $aFacturer = $this->verifierLignes($lignes, $items, $produits);
             // Premier passage en facture : les frais annexes de la proforma suivent.

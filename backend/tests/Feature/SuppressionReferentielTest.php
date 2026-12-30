@@ -59,7 +59,11 @@ class SuppressionReferentielTest extends TestCase
             ->assertUnprocessable()
             ->assertJsonValidationErrors('unit');
 
+        // Produit archivé : il porte encore la catégorie et l'unité.
         $produit->delete();
+        $this->actingAs($superAdmin, 'api')->deleteJson("/api/categories/{$categorie->id}")->assertUnprocessable();
+
+        $produit->forceDelete();
 
         $this->actingAs($superAdmin, 'api')->deleteJson("/api/categories/{$categorie->id}")->assertNoContent();
         $this->actingAs($superAdmin, 'api')->deleteJson("/api/units/{$unite->id}")->assertNoContent();
@@ -67,22 +71,33 @@ class SuppressionReferentielTest extends TestCase
         $this->assertSoftDeleted($unite);
     }
 
-    public function test_produit_utilise_dans_une_proforma_n_est_pas_supprime(): void
+    public function test_produit_utilise_et_en_stock_est_archive(): void
     {
         $superAdmin = User::factory()->create(['role' => 'SUPERADMIN']);
         $produit = $this->produit(Category::create(['name' => 'Fer', 'slug' => 'fer']), Unit::create(['name' => 'Pièce', 'symbol' => 'pc']));
         $zone = Zone::create(['name' => 'Libreville', 'code' => 'LBV']);
-
-        $this->actingAs($superAdmin, 'api')->postJson('/api/quotes', [
+        $devis = [
             'zone_id' => $zone->id,
             'customer_name' => 'Client',
             'items' => [['product_id' => $produit->id, 'quantity' => 1]],
-        ])->assertCreated();
+        ];
 
-        $this->actingAs($superAdmin, 'api')->deleteJson("/api/products/{$produit->id}")
+        $quoteId = $this->actingAs($superAdmin, 'api')->postJson('/api/quotes', $devis)->assertCreated()->json('data.id');
+
+        // 10 en stock et déjà sur une proforma : archivé, pas effacé.
+        $this->actingAs($superAdmin, 'api')->deleteJson("/api/products/{$produit->id}")->assertNoContent();
+        $this->assertSoftDeleted($produit);
+
+        // Absent du catalogue et des nouvelles saisies…
+        $this->actingAs($superAdmin, 'api')->getJson('/api/products')->assertOk()->assertJsonCount(0, 'data');
+        $this->actingAs($superAdmin, 'api')->postJson('/api/quotes', $devis)
             ->assertUnprocessable()
-            ->assertJsonValidationErrors('product');
-        $this->assertModelExists($produit);
+            ->assertJsonValidationErrors('items.0.product_id');
+
+        // … mais toujours visible sur la proforma existante.
+        $this->actingAs($superAdmin, 'api')->getJson("/api/quotes/{$quoteId}")
+            ->assertOk()
+            ->assertJsonPath('data.items.0.product.reference', $produit->reference);
     }
 
     public function test_seul_le_super_admin_peut_supprimer_un_bareme_de_prix(): void

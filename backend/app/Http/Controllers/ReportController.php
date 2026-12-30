@@ -437,7 +437,7 @@ class ReportController extends Controller
 
         $data = $request->validate([
             'items' => 'required|array|min:1',
-            'items.*.product_id' => 'required|integer|exists:products,id',
+            'items.*.product_id' => 'required|integer|exists:products,id,deleted_at,NULL',
             'items.*.physical_stock' => 'required|numeric|min:0',
         ]);
 

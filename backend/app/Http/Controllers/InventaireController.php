@@ -134,7 +134,7 @@ class InventaireController extends Controller
 
         DB::transaction(function () use ($inventaire, $user) {
             $lignes = $inventaire->lignes()->get();
-            $produits = Product::query()->whereKey($lignes->pluck('product_id'))->lockForUpdate()->get()->keyBy('id');
+            $produits = Product::withTrashed()->whereKey($lignes->pluck('product_id'))->lockForUpdate()->get()->keyBy('id');
             $maintenant = now();
 
             foreach ($lignes as $ligne) {

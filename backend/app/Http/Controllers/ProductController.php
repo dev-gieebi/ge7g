@@ -181,9 +181,10 @@ class ProductController extends Controller
     }
 
     /**
-     * Suppression : Super admin uniquement. Un produit présent dans
-     * l'historique (ventes, achats, proformas, commandes, mouvements de
-     * stock) ne peut pas être supprimé ; ses prix partent avec lui.
+     * Suppression : Super admin uniquement, même s'il reste du stock. Un
+     * produit présent dans l'historique (ventes, achats, proformas,
+     * commandes, mouvements de stock) est archivé ; sinon il est effacé
+     * avec ses prix.
      */
     public function destroy(Request $request, Product $product): Response
     {
@@ -197,15 +198,17 @@ class ProductController extends Controller
             'mouvements de stock' => StockMovement::where('product_id', $product->id)->exists(),
         ]);
 
+        // Déjà utilisé : archivé (même avec du stock). Il disparaît du catalogue,
+        // de la caisse et de l'état du stock ; les documents passés le gardent.
         if ($utilisations !== []) {
-            throw ValidationException::withMessages([
-                'product' => "Impossible de supprimer : le produit « {$product->name} » est utilisé dans des ".implode(', ', array_keys($utilisations)).'.',
-            ]);
+            $product->delete();
+
+            return response()->noContent();
         }
 
         DB::transaction(function () use ($product) {
             Price::withTrashed()->where('product_id', $product->id)->forceDelete();
-            $product->delete();
+            $product->forceDelete();
         });
 
         $this->deleteImage($product->getRawOriginal('image_url'));
@@ -246,7 +249,7 @@ class ProductController extends Controller
     {
         $prefix = $this->categoryPrefix($categoryId);
 
-        $next = Product::query()
+        $next = Product::withTrashed()
             ->where('category_id', $categoryId)
             ->where('reference', 'like', $prefix.'-%')
             ->pluck('reference')
@@ -255,7 +258,7 @@ class ProductController extends Controller
 
         do {
             $reference = sprintf('%s-%04d', $prefix, $next++);
-        } while (Product::where('reference', $reference)->exists());
+        } while (Product::withTrashed()->where('reference', $reference)->exists());
 
         return $reference;
     }

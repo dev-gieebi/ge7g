@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use Database\Factories\PriceFactory;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
@@ -11,7 +12,7 @@ use Illuminate\Database\Eloquent\SoftDeletes;
 #[Fillable(['product_id', 'zone_id', 'competitor_price', 'amount', 'factory_price', 'for_pos'])]
 class Price extends Model
 {
-    /** @use HasFactory<\Database\Factories\PriceFactory> */
+    /** @use HasFactory<PriceFactory> */
     use HasFactory, SoftDeletes;
 
     protected function casts(): array
@@ -26,7 +27,7 @@ class Price extends Model
 
     public function product(): BelongsTo
     {
-        return $this->belongsTo(Product::class);
+        return $this->belongsTo(Product::class)->withTrashed();
     }
 
     public function zone(): BelongsTo

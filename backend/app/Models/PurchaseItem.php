@@ -2,14 +2,16 @@
 
 namespace App\Models;
 
+use Database\Factories\PurchaseItemFactory;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+
 #[Fillable(['purchase_id', 'product_id', 'quantity', 'received_quantity', 'unit_price', 'total'])]
 class PurchaseItem extends Model
 {
-    /** @use HasFactory<\Database\Factories\PurchaseItemFactory> */
+    /** @use HasFactory<PurchaseItemFactory> */
     use HasFactory;
 
     protected function casts(): array
@@ -29,6 +31,6 @@ class PurchaseItem extends Model
 
     public function product(): BelongsTo
     {
-        return $this->belongsTo(Product::class);
+        return $this->belongsTo(Product::class)->withTrashed();
     }
 }

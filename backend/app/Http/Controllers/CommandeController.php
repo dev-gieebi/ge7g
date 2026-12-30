@@ -202,7 +202,7 @@ class CommandeController extends Controller
         abort_unless($ligne->commande_id === $commande->id, 404);
 
         $validated = $request->validate([
-            'produit_id' => 'nullable|required_without:prix_unitaire|integer|exists:products,id',
+            'produit_id' => 'nullable|required_without:prix_unitaire|integer|exists:products,id,deleted_at,NULL',
             'prix_unitaire' => 'nullable|required_without:produit_id|integer|min:0|max:999999999',
         ]);
 

@@ -117,14 +117,20 @@ export function ProductsPage() {
               { label: "Stock minimum", valeur: qty(p.min_stock, p.unit?.symbol) },
             ],
             pied: p.category?.name ? <Badge>{p.category.name}</Badge> : undefined,
-            // Suppression : Super admin uniquement ; refusée si le produit a un historique (ventes, achats…).
+            // Suppression : Super admin uniquement, même avec du stock ; un produit déjà utilisé est archivé (historique gardé).
             actions: estSuperAdmin ? (
               <Button
                 size="sm"
                 variant="ghost"
                 title="Supprimer"
                 onClick={async () => {
-                  if (await confirmer({ titre: "Supprimer le produit ?", message: <>Voulez-vous vraiment supprimer le produit <b>« {p.name} »</b> ? Ses prix seront supprimés aussi.</>, bouton: "Supprimer" })) crud.remove.mutate(p.id);
+                  if (await confirmer({ titre: "Supprimer le produit ?", message: (
+                    <>
+                      <p>Voulez-vous vraiment supprimer le produit <b>« {p.name} »</b> ?</p>
+                      {Number(p.stock_quantity) > 0 && <p className="mt-2 font-semibold text-rose-700">Il reste {qty(p.stock_quantity, p.unit?.symbol)} en stock : ce stock ne sera plus suivi.</p>}
+                      <p className="mt-2">Il disparaîtra du catalogue, de la caisse, des proformas et de l'état du stock. Les factures, achats et mouvements passés le garderont.</p>
+                    </>
+                  ), bouton: "Supprimer" })) crud.remove.mutate(p.id);
                 }}
               >
                 <Trash2 size={14} className="text-rose-600" />

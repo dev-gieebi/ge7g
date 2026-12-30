@@ -31,7 +31,9 @@ class PriceController extends Controller
     {
         $this->authorizeUser($request);
 
-        $query = Price::query()->with(['product', 'zone']);
+        // Barèmes des produits archivés masqués.
+        $query = Price::query()->with(['product', 'zone'])
+            ->whereIn('product_id', Product::query()->select('id'));
 
         if ($request->boolean('with_trashed')) {
             $query->withTrashed();
@@ -86,7 +88,7 @@ class PriceController extends Controller
         $this->authorizeUser($request);
 
         $validated = $request->validate([
-            'product_id' => 'required|integer|exists:products,id',
+            'product_id' => 'required|integer|exists:products,id,deleted_at,NULL',
             'zone_id' => 'nullable|integer|exists:zones,id',
             'competitor_price' => 'sometimes|nullable|numeric|min:0',
             'amount' => 'sometimes|numeric|min:0',
@@ -131,7 +133,7 @@ class PriceController extends Controller
         $this->authorizeUser($request);
 
         $validated = $request->validate([
-            'product_id' => 'sometimes|integer|exists:products,id',
+            'product_id' => 'sometimes|integer|exists:products,id,deleted_at,NULL',
             'zone_id' => 'sometimes|integer|exists:zones,id|nullable',
             'competitor_price' => 'sometimes|nullable|numeric|min:0',
             'amount' => 'sometimes|numeric|min:0',

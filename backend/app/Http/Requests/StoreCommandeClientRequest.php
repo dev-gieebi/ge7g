@@ -39,7 +39,7 @@ class StoreCommandeClientRequest extends StoreCommandeRequest
     {
         return [
             'lignes' => 'required|array|min:1|max:50',
-            'lignes.*.produit_id' => 'nullable|required_without:lignes.*.designation|integer|exists:products,id',
+            'lignes.*.produit_id' => 'nullable|required_without:lignes.*.designation|integer|exists:products,id,deleted_at,NULL',
             'lignes.*.designation' => 'nullable|required_without:lignes.*.produit_id|string|max:150',
             'lignes.*.precision' => 'nullable|string|max:300',
             'lignes.*.quantite' => 'required|numeric|min:0.01|max:100000',

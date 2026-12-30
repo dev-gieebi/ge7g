@@ -33,7 +33,7 @@ class StoreCommandeRequest extends FormRequest
             'note' => 'nullable|string|max:500',
             'zone_id' => 'nullable|integer|exists:zones,id',
             'lignes' => 'required|array|min:1|max:50',
-            'lignes.*.produit_id' => 'required|integer|exists:products,id',
+            'lignes.*.produit_id' => 'required|integer|exists:products,id,deleted_at,NULL',
             'lignes.*.quantite' => 'required|numeric|min:0.01|max:100000',
             // Champ piège invisible : rempli uniquement par les robots.
             'site_web' => 'prohibited',

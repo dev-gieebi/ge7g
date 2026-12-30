@@ -182,7 +182,7 @@ class PosController extends Controller
 
         $validated = $request->validate([
             'items' => 'required|array|min:1',
-            'items.*.product_id' => 'required|integer|exists:products,id',
+            'items.*.product_id' => 'required|integer|exists:products,id,deleted_at,NULL',
             'items.*.quantity' => 'required|numeric|min:0.01',
             'items.*.delivered_quantity' => 'nullable|numeric|min:0',
             'items.*.unit_price' => 'nullable|numeric|min:0',
@@ -234,7 +234,7 @@ class PosController extends Controller
             $subtotal = 0.0;
 
             foreach ($validated['items'] as $input) {
-                $product = Product::lockForUpdate()->findOrFail($input['product_id']);
+                $product = Product::withTrashed()->lockForUpdate()->findOrFail($input['product_id']);
                 $qty = (float) $input['quantity'];
                 // Quantité livrée immédiatement : bornée entre 0 et la quantité commandée.
                 $delivered = isset($input['delivered_quantity'])
@@ -339,7 +339,7 @@ class PosController extends Controller
 
         $validated = $request->validate([
             'items' => 'required|array|min:1|max:50',
-            'items.*.product_id' => 'required|integer|exists:products,id',
+            'items.*.product_id' => 'required|integer|exists:products,id,deleted_at,NULL',
             'items.*.quantity' => 'required|numeric|min:0.01',
             'items.*.unit_price' => 'nullable|numeric|min:0',
         ]);
@@ -348,7 +348,7 @@ class PosController extends Controller
 
         DB::transaction(function () use ($sale, $validated, $prices, $user) {
             foreach ($validated['items'] as $input) {
-                $product = Product::lockForUpdate()->findOrFail($input['product_id']);
+                $product = Product::withTrashed()->lockForUpdate()->findOrFail($input['product_id']);
                 $qty = (float) $input['quantity'];
                 $available = max(0.0, (float) $product->stock_quantity - (float) $product->reserved_quantity);
 
@@ -447,7 +447,7 @@ class PosController extends Controller
             $livre = (float) $item->delivered_quantity;
 
             if ($livre > 0) {
-                $product = Product::lockForUpdate()->findOrFail($item->product_id);
+                $product = Product::withTrashed()->lockForUpdate()->findOrFail($item->product_id);
                 $newStock = (float) $product->stock_quantity + $livre;
                 $product->stock_quantity = $newStock;
                 $product->save();
@@ -675,7 +675,7 @@ class PosController extends Controller
                     throw new \InvalidArgumentException('Quantité à livrer supérieure au reste pour '.($item->product->name ?? 'le produit').'.');
                 }
 
-                $product = Product::lockForUpdate()->findOrFail($item->product_id);
+                $product = Product::withTrashed()->lockForUpdate()->findOrFail($item->product_id);
                 $available = (float) $product->stock_quantity - (float) $product->reserved_quantity;
 
                 if ($qty > $available) {

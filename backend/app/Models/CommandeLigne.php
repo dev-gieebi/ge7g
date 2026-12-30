@@ -29,6 +29,6 @@ class CommandeLigne extends Model
 
     public function produit(): BelongsTo
     {
-        return $this->belongsTo(Product::class, 'produit_id');
+        return $this->belongsTo(Product::class, 'produit_id')->withTrashed();
     }
 }

@@ -213,7 +213,7 @@ class QuoteController extends Controller
 
         $validated = $request->validate([
             'items' => 'required|array|min:1|max:50',
-            'items.*.product_id' => 'required|integer|exists:products,id',
+            'items.*.product_id' => 'required|integer|exists:products,id,deleted_at,NULL',
             'items.*.quantity' => 'required|numeric|min:0.01',
             'items.*.unit_price' => 'nullable|numeric|min:0',
         ]);
@@ -402,7 +402,7 @@ class QuoteController extends Controller
     {
         return [
             'items' => 'required|array|min:1',
-            'items.*.product_id' => 'required|integer|exists:products,id',
+            'items.*.product_id' => 'required|integer|exists:products,id,deleted_at,NULL',
             'items.*.quantity' => 'required|numeric|min:0.01',
             'items.*.unit_price' => 'nullable|numeric|min:0',
             'zone_id' => 'required|integer|exists:zones,id',

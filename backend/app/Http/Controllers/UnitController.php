@@ -129,7 +129,7 @@ class UnitController extends Controller
     {
         abort_unless($request->user()->role === 'SUPERADMIN', 403, 'Suppression réservée au Super admin.');
 
-        $nombre = Product::where('unit_id', $unit->id)->count();
+        $nombre = Product::withTrashed()->where('unit_id', $unit->id)->count();
         if ($nombre > 0) {
             throw ValidationException::withMessages([
                 'unit' => "Impossible de supprimer : l'unité « {$unit->name} » est liée à {$nombre} produit(s).",
